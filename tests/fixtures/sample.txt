@@ -1,0 +1,4 @@
+Quarterly Report
+
+Plain text sample with Unicode: Zoë, Köln, 東京.
+Second line.

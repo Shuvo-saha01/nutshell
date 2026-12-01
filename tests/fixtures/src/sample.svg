@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160" viewBox="0 0 240 160">
+  <rect width="240" height="160" rx="16" fill="#1e293b"/>
+  <circle cx="80" cy="80" r="44" fill="#38bdf8"/>
+  <path d="M140 50 L200 80 L140 110 Z" fill="#f59e0b"/>
+  <text x="120" y="148" font-family="DejaVu Sans" font-size="14" fill="#fff" text-anchor="middle">Nutshell</text>
+</svg>
