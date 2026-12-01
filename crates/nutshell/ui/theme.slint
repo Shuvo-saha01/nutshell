@@ -1,0 +1,58 @@
+// Design tokens. Warm neutrals with the icon's amber as the only accent.
+// `dark` is driven from Rust (setting or system colour scheme).
+
+export global Theme {
+    in-out property <bool> dark: false;
+
+    out property <color> bg: dark ? #161518 : #f5f4f1;
+    out property <color> panel: dark ? #1e1d21 : #ffffff;
+    out property <color> panel-2: dark ? #27262b : #f2f1ee;
+    out property <color> raised: dark ? #2a292e : #ffffff;
+    out property <color> hover: dark ? #ffffff0d : #0000000a;
+    out property <color> line: dark ? #ffffff14 : #00000014;
+    out property <color> line-strong: dark ? #ffffff24 : #00000021;
+    out property <color> text: dark ? #f3f1ee : #1b1a18;
+    out property <color> text-2: dark ? #c4c0ba : #56534d;
+    out property <color> text-3: dark ? #8d8982 : #8b877f;
+    out property <color> accent: dark ? #f2a93b : #e08a1e;
+    out property <color> accent-strong: dark ? #f7bb5f : #c97812;
+    out property <color> accent-soft: dark ? #f2a93b24 : #e08a1e1c;
+    out property <color> accent-text: dark ? #f6bf6a : #a65e09;
+    out property <color> on-accent: #1d1406;
+    out property <color> ok: dark ? #52c48e : #1c955a;
+    out property <color> ok-soft: dark ? #52c48e22 : #1c955a1a;
+    out property <color> danger: dark ? #f27c80 : #cf3f45;
+    out property <color> danger-soft: dark ? #f27c8022 : #cf3f4517;
+    out property <color> scrim: dark ? #0000008c : #1b1a1847;
+    out property <color> shadow: dark ? #00000099 : #0000003a;
+    out property <color> focus-ring: dark ? #f2a93b66 : #e08a1e59;
+
+    out property <length> radius-panel: 16px;
+    out property <length> radius: 10px;
+    out property <length> radius-sm: 7px;
+
+    out property <length> font-xs: 11px;
+    out property <length> font-sm: 12px;
+    out property <length> font-md: 13px;
+    out property <length> font-lg: 14px;
+    out property <length> font-xl: 17px;
+    out property <length> font-2xl: 22px;
+
+    out property <duration> fast: 110ms;
+    out property <duration> normal: 180ms;
+
+    // Category tints for file badges.
+    pure public function tint(category: string) -> color {
+        if (category == "document") { return dark ? #6b9cf5 : #2f6fe0; }
+        if (category == "image") { return dark ? #b98af0 : #8c45d6; }
+        if (category == "spreadsheet") { return dark ? #50bf7c : #1d8f4e; }
+        if (category == "presentation") { return dark ? #f08a4a : #d6601c; }
+        if (category == "media") { return dark ? #ee6f93 : #cf3463; }
+        return dark ? #9a958e : #77736c;
+    }
+}
+
+// Kept out of `Theme` because easing properties can't be exposed to Rust.
+export global Motion {
+    out property <easing> ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}

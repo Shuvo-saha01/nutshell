@@ -1,7 +1,25 @@
 #!/bin/sh
-# Nutshell post-removal. Per-user data (settings, history, the GNOME
-# shortcut entry, the autostart entry) lives in each user's home directory
-# and is not touched by the package manager. Run `nutshell --reset` before
-# uninstalling to remove it, or see the README.
+# Nutshell post-removal.
+# Refreshes the system icon, desktop-entry and MIME caches when the tools exist.
+# Per-user data (settings, history, the GNOME shortcut entry, the autostart
+# entry) lives in each user's home directory and is deliberately NOT touched
+# by the package manager. Run `nutshell --reset` before uninstalling to remove
+# it; see the README.
 set -e
+
+case "$1" in
+    remove|purge|abort-install|abort-upgrade|disappear)
+        if [ -f /usr/share/icons/hicolor/index.theme ] && command -v gtk-update-icon-cache >/dev/null 2>&1; then
+            gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+        fi
+        if command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database -q /usr/share/applications || true
+        fi
+        if [ -d /usr/share/mime/packages ] && command -v update-mime-database >/dev/null 2>&1; then
+            update-mime-database /usr/share/mime || true
+        fi
+        ;;
+    upgrade|failed-upgrade)
+        ;;
+esac
 exit 0

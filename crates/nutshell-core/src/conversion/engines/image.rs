@@ -173,7 +173,8 @@ pub async fn convert(ctx: &Ctx, input: &Path, to: &str, opts: &ConvertOptions) -
 /// Convert premultiplied RGBA (tiny-skia) to straight RGBA.
 pub fn unpremultiply(width: u32, height: u32, data: &[u8]) -> RgbaImage {
     let mut img = RgbaImage::new(width, height);
-    for (i, px) in data.chunks_exact(4).enumerate() {
+    for i in 0..data.len() / 4 {
+        let px = &data[i * 4..i * 4 + 4];
         let a = px[3];
         let un = |c: u8| if a == 0 { 0 } else { ((c as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8 };
         img.put_pixel(i as u32 % width, i as u32 / width, Rgba([un(px[0]), un(px[1]), un(px[2]), a]));

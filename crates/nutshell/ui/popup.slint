@@ -1,0 +1,51 @@
+// The shortcut popup: a transparent, maximised overlay with a soft scrim and
+// the conversion panel near the top third of the screen (Spotlight-style).
+// Maximising guarantees centring on Wayland, where apps can't position windows.
+
+import { Theme, Motion } from "theme.slint";
+import { ConvertPanel, ConvertState } from "convert.slint";
+
+export component PopupWindow inherits Window {
+    in-out property <bool> appear: false;
+    in property <bool> scrim: true;
+    property <length> dx;
+    property <length> dy;
+
+    public function focus-search() { panel.focus-search(); }
+    public function reset-position() {
+        dx = 0;
+        dy = 0;
+    }
+
+    title: "Nutshell";
+    icon: @image-url("logo.png");
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-size: Theme.font-md;
+
+    Rectangle {
+        background: root.scrim ? Theme.scrim : transparent;
+        opacity: root.appear ? 1 : 0;
+        animate opacity { duration: 200ms; easing: Motion.ease-out; }
+        TouchArea {
+            clicked => {
+                if (ConvertState.phase != "running") { ConvertState.close(); }
+            }
+        }
+    }
+
+    panel := ConvertPanel {
+        x: (root.width - self.width) / 2 + root.dx;
+        y: max(24px, root.height * 0.18) + root.dy;
+        opacity: root.appear ? 1 : 0;
+        transform-scale: root.appear ? 1 : 0.965;
+        transform-origin: { x: self.width / 2, y: 0px };
+        animate opacity { duration: 170ms; easing: Motion.ease-out; }
+        animate transform-scale { duration: 220ms; easing: Motion.ease-out; }
+        dragged-by(x, y) => {
+            root.dx += x;
+            root.dy += y;
+        }
+    }
+}

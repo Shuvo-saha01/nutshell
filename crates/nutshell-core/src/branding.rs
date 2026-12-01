@@ -9,6 +9,20 @@ pub const DBUS_PATH: &str = "/io/github/raunaksahahere/Nutshell";
 pub const BINARY: &str = "nutshell";
 pub const DEB_PACKAGE: &str = "nutshell";
 
+/// Name of our folder inside the per-user config/data/cache directories:
+/// `~/.config/nutshell`, … on Linux; `%APPDATA%\Nutshell` and
+/// `%LOCALAPPDATA%\Nutshell` on Windows, where folders are conventionally
+/// capitalised. The Windows installer's "remove settings and history"
+/// option deletes exactly these folders.
+#[cfg(windows)]
+pub const DATA_DIR_NAME: &str = "Nutshell";
+#[cfg(not(windows))]
+pub const DATA_DIR_NAME: &str = "nutshell";
+
+/// Uninstall registry key the Windows installer writes (under HKCU, or HKLM
+/// for a machine-wide install), relative to the hive root.
+pub const WINDOWS_UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Nutshell";
+
 pub const WEBSITE: &str = "https://github.com/raunaksahahere/nutshell";
 pub const REPOSITORY: &str = "https://github.com/raunaksahahere/nutshell";
 pub const RELEASES_PAGE: &str = "https://github.com/raunaksahahere/nutshell/releases";

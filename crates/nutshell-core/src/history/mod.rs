@@ -1,4 +1,5 @@
-//! Local conversion history (SQLite, ~/.local/share/nutshell/history.db).
+//! Local conversion history (SQLite, ~/.local/share/nutshell/history.db;
+//! %LOCALAPPDATA%\Nutshell\history.db on Windows).
 //! Never leaves the machine.
 
 use std::path::{Path, PathBuf};
@@ -62,7 +63,9 @@ pub struct History {
 }
 
 pub fn default_path() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("nutshell").join("history.db")
+    // data_local_dir is ~/.local/share on Linux (same as data_dir) but the
+    // non-roaming %LOCALAPPDATA% on Windows: history is machine-specific.
+    dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join(crate::branding::DATA_DIR_NAME).join("history.db")
 }
 
 impl History {

@@ -1,0 +1,39 @@
+import { ConvertState } from "convert.slint";
+
+export component Tray inherits SystemTrayIcon {
+    in property <string> shortcut;
+    callback convert-selection();
+    callback convert-files();
+    callback open-settings(string);
+    callback quit();
+
+    icon: @image-url("logo.png");
+    tooltip: "Nutshell — " + shortcut + " converts selected files";
+    title: "Nutshell";
+    clicked => { convert-selection(); }
+
+    Menu {
+        MenuItem {
+            title: "Convert Selected Files";
+            activated => { root.convert-selection(); }
+        }
+        MenuItem {
+            title: "Convert Files…";
+            activated => { root.convert-files(); }
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: "History";
+            activated => { root.open-settings("history"); }
+        }
+        MenuItem {
+            title: "Settings";
+            activated => { root.open-settings("general"); }
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: "Quit Nutshell";
+            activated => { root.quit(); }
+        }
+    }
+}

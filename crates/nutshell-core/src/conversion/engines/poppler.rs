@@ -146,25 +146,64 @@ pub async fn to_text(ctx: &Ctx, input: &Path) -> Result<Vec<Produced>, ConvertEr
     Ok(Produced::single(out_path))
 }
 
+/// One self-contained HTML file; `data_urls` embeds the page images.
+async fn pdftohtml(ctx: &Ctx, input: &Path, base: &Path, data_urls: bool) -> Result<process::Output, ConvertError> {
+    let mut args = vec!["-s", "-noframes"];
+    if data_urls {
+        args.push("-dataurls");
+    }
+    args.extend(["-q", "-enc", "UTF-8"]);
+    process::run(Spec::new("pdftohtml").args(args).arg(input).arg(base), &ctx.cancel, |_| {}).await
+}
+
 pub async fn to_html(ctx: &Ctx, input: &Path) -> Result<Vec<Produced>, ConvertError> {
     info(ctx, input).await?;
     ctx.report(None, "Converting to HTML");
     let dir = ctx.subdir("html")?;
     let base = dir.join("out");
-    let res = process::run(
-        Spec::new("pdftohtml")
-            .args(["-s", "-noframes", "-dataurls", "-q", "-enc", "UTF-8"])
-            .arg(input)
-            .arg(&base),
-        &ctx.cancel,
-        |_| {},
-    )
-    .await?;
+    let res = pdftohtml(ctx, input, &base, true).await?;
     let html = dir.join("out.html");
+    // The common Windows builds of Poppler (the winget/conda ones) are
+    // compiled without -dataurls and reject it with their usage text: let
+    // them write image files, then embed those ourselves.
+    #[cfg(windows)]
+    let res = if !res.status.success() && res.stderr.contains("Usage: pdftohtml") {
+        let res = pdftohtml(ctx, input, &base, false).await?;
+        if res.status.success() && html.exists() {
+            embed_images(&html)?;
+        }
+        res
+    } else {
+        res
+    };
     if !res.status.success() || !html.exists() {
         return Err(ConvertError::engine("This PDF couldn't be converted to HTML.", process::tail(&res.stderr)));
     }
     Ok(Produced::single(html))
+}
+
+/// Replace `src="out001.png"`-style references to images next to `html`
+/// with data: URLs, so the HTML stays a single self-contained file.
+#[cfg(windows)]
+fn embed_images(html: &Path) -> Result<(), ConvertError> {
+    use base64::Engine;
+    let dir = html.parent().unwrap_or(Path::new("."));
+    let mut text = String::from_utf8_lossy(&std::fs::read(html)?).into_owned();
+    for entry in std::fs::read_dir(dir)?.flatten() {
+        let path = entry.path();
+        let mime = match path.extension().and_then(|e| e.to_str()) {
+            Some("png") => "image/png",
+            Some("jpg") => "image/jpeg",
+            _ => continue,
+        };
+        let needle = format!("src=\"{}\"", entry.file_name().to_string_lossy());
+        if text.contains(&needle) {
+            let data = base64::engine::general_purpose::STANDARD.encode(std::fs::read(&path)?);
+            text = text.replace(&needle, &format!("src=\"data:{mime};base64,{data}\""));
+        }
+    }
+    std::fs::write(html, text)?;
+    Ok(())
 }
 
 #[cfg(test)]

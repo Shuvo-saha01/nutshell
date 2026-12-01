@@ -23,9 +23,11 @@ pub fn render(markdown: &str, title: &str, base: Option<&Path>) -> String {
     opts.insert(Options::ENABLE_FOOTNOTES);
     let mut body = String::new();
     html::push_html(&mut body, Parser::new_ext(markdown, opts));
-    let base = base
-        .map(|b| format!("<base href=\"file://{}/\">", escape(&b.display().to_string())))
-        .unwrap_or_default();
+    #[cfg(unix)]
+    let base = base.map(|b| format!("file://{}/", b.display()));
+    #[cfg(windows)]
+    let base = base.map(|b| format!("{}/", super::office::file_url(b)));
+    let base = base.map(|url| format!("<base href=\"{}\">", escape(&url))).unwrap_or_default();
     format!(
         "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\">{base}<title>{}</title><style>{STYLE}</style></head><body>\n{body}</body></html>\n",
         escape(title)

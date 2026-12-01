@@ -1,4 +1,9 @@
 //! Discovery of external conversion tools.
+//!
+//! On Linux tools are found on PATH. On Windows the usual installers don't
+//! always put them there (the LibreOffice MSI never does; winget only adds
+//! its "Links" folder to PATH for processes started after the install), so
+//! [`locate`] also looks in the well-known install locations.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -12,7 +17,76 @@ use super::registry::{Tool, ROUTES};
 static CACHE: Lazy<RwLock<Option<HashMap<Tool, bool>>>> = Lazy::new(|| RwLock::new(None));
 
 fn probe(tool: Tool) -> bool {
-    tool.binaries().iter().all(|b| which::which(b).is_ok())
+    tool.binaries().iter().all(|b| locate(b).is_some())
+}
+
+/// Full path of an external program, or None if it isn't installed.
+pub fn locate(bin: &str) -> Option<PathBuf> {
+    which::which(bin).ok().or_else(|| install_locations(bin))
+}
+
+#[cfg(not(windows))]
+fn install_locations(_bin: &str) -> Option<PathBuf> {
+    None
+}
+
+/// Where Windows installers put the tools when they aren't on PATH.
+#[cfg(windows)]
+fn install_locations(bin: &str) -> Option<PathBuf> {
+    use std::path::Path;
+
+    // soffice.com is LibreOffice's console launcher: unlike soffice.exe it
+    // waits for the conversion and forwards its output.
+    let names = [format!("{bin}.com"), format!("{bin}.exe")];
+    let find_in = |dir: &Path| names.iter().map(|n| dir.join(n)).find(|p| p.is_file());
+    let env_dir = |k: &str| std::env::var_os(k).map(PathBuf::from);
+
+    let mut dirs: Vec<PathBuf> = vec![];
+    for pf in ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"].into_iter().filter_map(env_dir) {
+        dirs.push(pf.join(r"LibreOffice\program"));
+        dirs.push(pf.join(r"ffmpeg\bin"));
+        dirs.push(pf.join(r"poppler\Library\bin"));
+        dirs.push(pf.join(r"poppler\bin"));
+    }
+    let local = env_dir("LOCALAPPDATA");
+    if let Some(l) = &local {
+        dirs.push(l.join(r"Microsoft\WinGet\Links"));
+        dirs.push(l.join(r"Programs\LibreOffice\program"));
+    }
+    if let Some(pd) = env_dir("ProgramData") {
+        dirs.push(pd.join(r"chocolatey\bin"));
+    }
+    if let Some(home) = env_dir("USERPROFILE") {
+        dirs.push(home.join(r"scoop\shims"));
+    }
+    if let Some(found) = dirs.iter().find_map(|d| find_in(d)) {
+        return Some(found);
+    }
+
+    // winget "portable" packages (Poppler) unpack into a versioned folder
+    // such as Packages\oschwartz10612.Poppler_<source>\poppler-24.08.0\Library\bin.
+    let packages = local?.join(r"Microsoft\WinGet\Packages");
+    let ours: Vec<String> = Tool::ALL.iter().map(|t| format!("{}_", t.winget_id())).collect();
+    std::fs::read_dir(packages)
+        .ok()?
+        .flatten()
+        .filter(|e| ours.iter().any(|p| e.file_name().to_string_lossy().starts_with(p.as_str())))
+        .find_map(|e| find_below(&e.path(), &find_in, 3))
+}
+
+/// Breadth-limited search for a program in `dir` and its subfolders.
+#[cfg(windows)]
+fn find_below(dir: &std::path::Path, find_in: &dyn Fn(&std::path::Path) -> Option<PathBuf>, depth: u32) -> Option<PathBuf> {
+    find_in(dir).or_else(|| {
+        if depth == 0 {
+            return None;
+        }
+        std::fs::read_dir(dir)
+            .ok()?
+            .flatten()
+            .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+            .find_map(|e| find_below(&e.path(), find_in, depth - 1))
+    })
 }
 
 pub fn refresh() {
@@ -32,7 +106,7 @@ pub fn missing_for(requires: &[Tool]) -> Option<Tool> {
 }
 
 pub fn path_of(bin: &str) -> Option<PathBuf> {
-    which::which(bin).ok()
+    locate(bin)
 }
 
 #[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq)]
@@ -41,9 +115,18 @@ pub enum PackageManager {
     Apt,
     Dnf,
     Pacman,
+    Winget,
     Unknown,
 }
 
+/// Windows: winget ships with Windows 10 1809+ / 11 (App Installer), so
+/// it's always the suggestion there.
+#[cfg(windows)]
+pub fn package_manager() -> PackageManager {
+    PackageManager::Winget
+}
+
+#[cfg(not(windows))]
 pub fn package_manager() -> PackageManager {
     if which::which("apt-get").is_ok() {
         PackageManager::Apt
@@ -61,6 +144,7 @@ pub fn install_command(tool: Tool, pm: PackageManager) -> Option<String> {
         PackageManager::Apt => Some(format!("sudo apt install {}", tool.apt_packages().join(" "))),
         PackageManager::Dnf => Some(format!("sudo dnf install {}", tool.dnf_packages().join(" "))),
         PackageManager::Pacman => Some(format!("sudo pacman -S {}", tool.pacman_packages().join(" "))),
+        PackageManager::Winget => Some(format!("winget install --id {} -e", tool.winget_id())),
         PackageManager::Unknown => None,
     }
 }
@@ -86,7 +170,15 @@ fn version_of(tool: Tool) -> Option<String> {
         Tool::Poppler => ("pdftoppm", "-v"),
         Tool::Ffmpeg => ("ffmpeg", "-version"),
     };
-    let out = std::process::Command::new(bin).arg(arg).output().ok()?;
+    let mut cmd = std::process::Command::new(locate(bin)?);
+    cmd.arg(arg);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // No console window flashing up for console programs.
+        cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
+    let out = cmd.output().ok()?;
     let text = if out.stdout.is_empty() { out.stderr } else { out.stdout };
     let line = String::from_utf8_lossy(&text).lines().next()?.trim().to_string();
     Some(line.chars().take(80).collect())

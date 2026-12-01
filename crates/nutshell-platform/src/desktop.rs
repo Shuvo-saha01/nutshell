@@ -3,17 +3,32 @@
 
 use std::path::{Path, PathBuf};
 
+/// Desktop-entry id and icon name (see integrations/linux/nutshell.desktop).
+const APP_ID: &str = "io.github.raunaksahahere.Nutshell";
+
 /// Desktop notification. With `target`, clicking it (or its "Open" /
 /// "Show in Folder" actions, where supported) opens/reveals that path.
+/// On Windows the actions are toast buttons.
 pub fn notify(summary: &str, body: &str, target: Option<&Path>, is_error: bool) {
     let mut n = notify_rust::Notification::new();
-    n.appname("Nutshell").summary(summary).body(body).icon("nutshell");
+    // Icon and desktop-entry id match the installed
+    // io.github.raunaksahahere.Nutshell.desktop and hicolor icons.
+    n.appname("Nutshell").summary(summary).body(body).icon(APP_ID);
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         n.urgency(if is_error { notify_rust::Urgency::Critical } else { notify_rust::Urgency::Normal });
-        n.hint(notify_rust::Hint::DesktopEntry("nutshell".into()));
+        n.hint(notify_rust::Hint::DesktopEntry(APP_ID.into()));
         if target.is_some() {
             n.action("default", "Open").action("open", "Open").action("folder", "Show in Folder");
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(id) = crate::windows::toast_app_id() {
+            n.app_id(id);
+        }
+        if target.is_some() {
+            n.action("open", "Open").action("folder", "Show in folder");
         }
     }
     #[cfg(not(all(unix, not(target_os = "macos"))))]
@@ -22,7 +37,7 @@ pub fn notify(summary: &str, body: &str, target: Option<&Path>, is_error: bool) 
     // Waiting for an action blocks, so do it off the caller's thread.
     std::thread::spawn(move || match n.show() {
         Ok(_handle) => {
-            #[cfg(all(unix, not(target_os = "macos")))]
+            #[cfg(any(all(unix, not(target_os = "macos")), windows))]
             if let Some(t) = target {
                 _handle.wait_for_action(|action| match action {
                     "folder" => reveal(&t),
@@ -30,7 +45,7 @@ pub fn notify(summary: &str, body: &str, target: Option<&Path>, is_error: bool) 
                     _ => {}
                 });
             }
-            #[cfg(not(all(unix, not(target_os = "macos"))))]
+            #[cfg(not(any(all(unix, not(target_os = "macos")), windows)))]
             let _ = target;
         }
         Err(e) => log::warn!("notification failed: {e}"),

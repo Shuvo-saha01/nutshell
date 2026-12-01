@@ -1,0 +1,1228 @@
+// The conversion panel shown in the shortcut popup.
+//
+// Rust owns all state (see src/popup.rs) and pushes it through the
+// `ConvertState` global; the panel only renders it and reports intents.
+
+import { ListView, ComboBox, Palette } from "std-widgets.slint";
+import { Theme, Motion } from "theme.slint";
+import { Icon, Button, ButtonKind, IconButton, Kbd, Badge, Segmented, Field, Slider, Spinner, ProgressBar } from "widgets.slint";
+
+export struct FileItem {
+    name: string,
+    path: string,
+    format: string,
+    category: string,
+    size: string,
+    folder: string,
+}
+
+export struct FormatRow {
+    header: bool,
+    id: string,
+    label: string,
+    description: string,
+    category: string,
+    available: bool,
+    reason: string,
+    recent: bool,
+    multi: bool,
+}
+
+export struct Chip {
+    id: string,
+    label: string,
+}
+
+export struct ResultItem {
+    name: string,
+    path: string,
+    ok: bool,
+    detail: string,
+}
+
+export global ConvertState {
+    // "empty" | "ready" | "running" | "done" | "error"
+    in-out property <string> phase: "empty";
+
+    // --- files ---
+    in property <[FileItem]> files;
+    in property <string> files-title;
+    in property <string> files-subtitle;
+    in property <string> warning;
+    in property <string> shortcut-label: "Super+Shift+C";
+
+    // --- empty state ---
+    in property <string> suggestion;
+    in property <string> empty-detail;
+
+    // --- format picker ---
+    in property <[FormatRow]> rows;
+    in property <[Chip]> popular;
+    in-out property <string> search;
+    in-out property <bool> picker-open;
+    in-out property <int> active-index: -1;
+    in property <string> selected-id;
+    in property <string> selected-label;
+    in property <string> selected-description;
+    in property <int> available-count;
+    in property <string> no-targets;
+
+    // --- options (two-way; Rust reads them when converting) ---
+    in property <bool> show-sheet;
+    in property <[string]> sheets;
+    in-out property <string> sheet;
+    in property <bool> show-pages;
+    in-out property <string> page-range;
+    in property <string> page-placeholder: "All pages";
+    in property <bool> page-range-invalid;
+    in property <bool> show-dpi;
+    in-out property <string> dpi: "150";
+    in property <bool> show-quality;
+    in-out property <float> quality: 90;
+    in property <bool> lossless-at-max;
+    in property <bool> show-layout;
+    in-out property <string> page-size: "a4";
+    in-out property <string> orientation: "auto";
+    in-out property <string> fit: "fit";
+    in property <bool> show-combine;
+    in-out property <string> combine: "one";
+    in property <string> note;
+
+    // --- footer ---
+    in property <string> output-hint;
+    in property <bool> can-convert;
+    in property <string> convert-label: "Convert";
+    in property <string> conflict;
+
+    // --- running ---
+    in property <float> progress;
+    in property <bool> progress-known;
+    in property <string> stage;
+    in property <string> running-title;
+
+    // --- done / error ---
+    in property <bool> all-ok;
+    in property <string> result-title;
+    in property <string> result-subtitle;
+    in property <[ResultItem]> results;
+    in property <bool> can-open;
+    in property <string> error-title;
+    in property <string> error-message;
+    in property <string> error-action;
+
+    callback search-edited(string);
+    pure callback next-index(int, int) -> int;
+    callback choose(string);
+    callback convert();
+    callback cancel();
+    callback open-output();
+    callback reveal-output();
+    callback open-result(string);
+    callback convert-another();
+    callback retry();
+    callback back();
+    callback close();
+    callback choose-files();
+    callback use-suggestion();
+    callback open-settings(string);
+    callback options-changed();
+    callback error-action-clicked();
+}
+
+component FileBadge inherits Rectangle {
+    in property <string> format;
+    in property <string> category;
+    in property <length> size: 40px;
+    property <color> tint: Theme.tint(category);
+    width: size * 0.84;
+    height: size;
+    border-radius: 9px;
+    background: tint.with-alpha(Theme.dark ? 0.16 : 0.11);
+    border-width: 1px;
+    border-color: tint.with-alpha(0.22);
+    Rectangle {
+        x: parent.width - self.width;
+        y: 0;
+        width: parent.width * 0.3;
+        height: self.width;
+        border-radius: 3px;
+        background: root.tint.with-alpha(0.28);
+    }
+    Text {
+        y: parent.height - self.height - 5px;
+        text: root.format == "" ? "?" : root.format;
+        color: root.tint;
+        font-size: root.format.character-count > 3 ? root.size * 0.2 : root.size * 0.24;
+        font-weight: 800;
+    }
+}
+
+component Chips inherits HorizontalLayout {
+    spacing: 6px;
+    alignment: start;
+    for chip in ConvertState.popular: Rectangle {
+        property <bool> on: chip.id == ConvertState.selected-id;
+        height: 24px;
+        width: t.preferred-width + 18px;
+        border-radius: 12px;
+        background: on ? Theme.accent-soft : ta.has-hover ? Theme.hover : transparent;
+        border-width: 1px;
+        border-color: on ? Theme.accent.with-alpha(0.55) : Theme.line-strong;
+        animate background, border-color { duration: Theme.fast; }
+        accessible-role: button;
+        accessible-label: "Convert to " + chip.label;
+        t := Text {
+            text: chip.label;
+            color: on ? Theme.accent-text : Theme.text-2;
+            font-size: Theme.font-sm;
+            font-weight: 600;
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { ConvertState.choose(chip.id); }
+        }
+    }
+}
+
+component OptionRow inherits HorizontalLayout {
+    in property <string> label;
+    spacing: 12px;
+    min-height: 30px;
+    Text {
+        width: 96px;
+        text: root.label;
+        color: Theme.text-2;
+        font-size: Theme.font-md;
+        vertical-alignment: center;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        @children
+    }
+}
+
+component Options inherits VerticalLayout {
+    spacing: 10px;
+
+    if ConvertState.show-sheet: OptionRow {
+        label: "Sheet";
+        ComboBox {
+            width: 240px;
+            model: ConvertState.sheets;
+            current-value <=> ConvertState.sheet;
+            selected => { ConvertState.options-changed(); }
+        }
+    }
+    if ConvertState.show-pages: OptionRow {
+        label: "Pages";
+        Field {
+            width: 180px;
+            text <=> ConvertState.page-range;
+            placeholder: ConvertState.page-placeholder;
+            invalid: ConvertState.page-range-invalid;
+            label: "Page range";
+            edited => { ConvertState.options-changed(); }
+        }
+        Text {
+            text: "e.g. 1-3, 5";
+            color: Theme.text-3;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+        }
+    }
+    if ConvertState.show-dpi: OptionRow {
+        label: "Resolution";
+        Segmented {
+            small: true;
+            values: ["72", "150", "300", "600"];
+            labels: ["72", "150", "300", "600 dpi"];
+            value <=> ConvertState.dpi;
+        }
+    }
+    if ConvertState.show-quality: OptionRow {
+        label: "Quality";
+        Slider {
+            width: 220px;
+            minimum: 10;
+            maximum: 100;
+            label: "Quality";
+            value <=> ConvertState.quality;
+        }
+        Text {
+            width: 64px;
+            text: ConvertState.lossless-at-max && ConvertState.quality >= 100 ? "Lossless" : round(ConvertState.quality) + "%";
+            color: Theme.text-2;
+            font-size: Theme.font-md;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+    if ConvertState.show-layout: OptionRow {
+        label: "Page size";
+        Segmented {
+            small: true;
+            values: ["a4", "letter", "legal", "fit"];
+            labels: ["A4", "Letter", "Legal", "Fit image"];
+            value <=> ConvertState.page-size;
+        }
+    }
+    if ConvertState.show-layout && ConvertState.page-size != "fit": OptionRow {
+        label: "Orientation";
+        Segmented {
+            small: true;
+            values: ["auto", "portrait", "landscape"];
+            labels: ["Auto", "Portrait", "Landscape"];
+            value <=> ConvertState.orientation;
+        }
+    }
+    if ConvertState.show-layout && ConvertState.page-size != "fit": OptionRow {
+        label: "Image fit";
+        Segmented {
+            small: true;
+            values: ["fit", "fill", "original"];
+            labels: ["Fit", "Fill page", "Actual size"];
+            value <=> ConvertState.fit;
+        }
+    }
+    if ConvertState.show-combine: OptionRow {
+        label: "Output";
+        Segmented {
+            small: true;
+            values: ["one", "each"];
+            labels: ["One PDF", "One PDF per image"];
+            value <=> ConvertState.combine;
+        }
+    }
+    if ConvertState.note != "": Rectangle {
+        border-radius: Theme.radius-sm + 1px;
+        background: Theme.panel-2;
+        HorizontalLayout {
+            padding: 9px;
+            padding-left: 10px;
+            spacing: 8px;
+            Icon {
+                source: @image-url("icons/info.svg");
+                size: 14px;
+                y: 1px;
+            }
+            Text {
+                text: ConvertState.note;
+                color: Theme.text-2;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+        }
+    }
+}
+
+// --- the five panel states -------------------------------------------------
+
+component EmptyView inherits VerticalLayout {
+    padding: 22px;
+    padding-top: 26px;
+    spacing: 14px;
+    alignment: start;
+
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 52px;
+            height: 52px;
+            border-radius: 14px;
+            background: Theme.accent-soft;
+            Icon {
+                source: @image-url("icons/file-plus.svg");
+                size: 24px;
+                colorize: Theme.accent-text;
+            }
+        }
+    }
+    VerticalLayout {
+        spacing: 6px;
+        Text {
+            text: "No files selected";
+            color: Theme.text;
+            font-size: Theme.font-xl;
+            font-weight: 650;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: ConvertState.empty-detail;
+            color: Theme.text-3;
+            font-size: Theme.font-md;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        Button {
+            text: "Choose files…";
+            kind: ButtonKind.primary;
+            has-icon: true;
+            icon: @image-url("icons/folder.svg");
+            clicked => { ConvertState.choose-files(); }
+        }
+    }
+    if ConvertState.suggestion != "": Rectangle {
+        border-radius: Theme.radius;
+        background: Theme.panel-2;
+        border-width: 1px;
+        border-color: Theme.line;
+        HorizontalLayout {
+            padding: 10px;
+            padding-left: 12px;
+            spacing: 10px;
+            Icon {
+                source: @image-url("icons/history.svg");
+                size: 16px;
+                y: (parent.height - self.height) / 2;
+            }
+            Text {
+                text: ConvertState.suggestion;
+                color: Theme.text-2;
+                font-size: Theme.font-md;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: "Use these";
+                h: 28px;
+                clicked => { ConvertState.use-suggestion(); }
+            }
+        }
+    }
+}
+
+component FileSummary inherits VerticalLayout {
+    spacing: 8px;
+    HorizontalLayout {
+        spacing: 12px;
+        if ConvertState.files.length == 1: FileBadge {
+            format: ConvertState.files[0].format;
+            category: ConvertState.files[0].category;
+        }
+        if ConvertState.files.length > 1: Rectangle {
+            width: 44px;
+            height: 40px;
+            for f[i] in ConvertState.files: FileBadge {
+                visible: i < 3;
+                x: i * 4px;
+                y: -i * 2px;
+                z: 3 - i;
+                opacity: 1 - i * 0.22;
+                size: 38px;
+                format: f.format;
+                category: f.category;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            Text {
+                text: ConvertState.files-title;
+                color: Theme.text;
+                font-size: Theme.font-lg + 1px;
+                font-weight: 650;
+                overflow: elide;
+            }
+            Text {
+                text: ConvertState.files-subtitle;
+                color: Theme.text-3;
+                font-size: Theme.font-sm;
+                overflow: elide;
+            }
+        }
+    }
+    if ConvertState.warning != "": HorizontalLayout {
+        spacing: 6px;
+        Icon {
+            source: @image-url("icons/alert.svg");
+            size: 14px;
+            colorize: Theme.accent-text;
+            y: 1px;
+        }
+        Text {
+            text: ConvertState.warning;
+            color: Theme.accent-text;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+component ReadyView inherits VerticalLayout {
+    // Where the dropdown list should appear, relative to this view.
+    out property <Point> field-pos: field.absolute-position;
+    out property <length> field-height: field.height;
+    out property <length> field-width: field.width;
+    callback field-clicked();
+    callback key(KeyEvent) -> EventResult;
+
+    public function focus-search() { input.focus(); }
+
+    padding: 20px;
+    padding-top: 18px;
+    padding-bottom: 18px;
+    spacing: 16px;
+
+    FileSummary { }
+
+    VerticalLayout {
+        spacing: 8px;
+        Text {
+            text: "CONVERT TO";
+            color: Theme.text-3;
+            font-size: Theme.font-xs;
+            font-weight: 700;
+            letter-spacing: 0.7px;
+        }
+        field := Rectangle {
+            height: 44px;
+            border-radius: Theme.radius;
+            background: Theme.raised;
+            border-width: 1px;
+            border-color: ConvertState.picker-open || input.has-focus ? Theme.accent : (fta.has-hover ? Theme.text-3.with-alpha(0.5) : Theme.line-strong);
+            animate border-color { duration: Theme.fast; }
+
+            Rectangle {
+                x: -3px;
+                y: -3px;
+                width: parent.width + 6px;
+                height: parent.height + 6px;
+                border-radius: parent.border-radius + 3px;
+                border-width: 3px;
+                border-color: input.has-focus ? Theme.focus-ring : transparent;
+                animate border-color { duration: Theme.fast; }
+            }
+
+            fta := TouchArea {
+                mouse-cursor: text;
+                clicked => {
+                    input.focus();
+                    root.field-clicked();
+                }
+            }
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 10px;
+                Icon {
+                    source: @image-url("icons/search.svg");
+                    size: 16px;
+                    y: (parent.height - self.height) / 2;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    keys := FocusScope {
+                        capture-key-pressed(event) => { root.key(event) }
+                        input := TextInput {
+                            text <=> ConvertState.search;
+                            color: Theme.text;
+                            font-size: Theme.font-lg;
+                            vertical-alignment: center;
+                            single-line: true;
+                            selection-background-color: Theme.accent-soft.with-alpha(0.5);
+                            selection-foreground-color: Theme.text;
+                            accessible-role: combobox;
+                            accessible-label: "Output format";
+                            accessible-expanded: ConvertState.picker-open;
+                            edited => { ConvertState.search-edited(self.text); }
+                        }
+                    }
+                    // Placeholder / current selection when not searching.
+                    if ConvertState.search == "": HorizontalLayout {
+                        spacing: 8px;
+                        if ConvertState.selected-id != "" && !ConvertState.picker-open: Text {
+                            text: ConvertState.selected-label;
+                            color: Theme.text;
+                            font-size: Theme.font-lg;
+                            font-weight: 650;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: ConvertState.selected-id != "" && !ConvertState.picker-open
+                                ? ConvertState.selected-description
+                                : "Search " + ConvertState.available-count + " formats…";
+                            color: Theme.text-3;
+                            font-size: ConvertState.selected-id != "" && !ConvertState.picker-open ? Theme.font-md : Theme.font-lg;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+                Icon {
+                    source: @image-url("icons/chevron-down.svg");
+                    size: 16px;
+                    y: (parent.height - self.height) / 2;
+                    transform-rotation: ConvertState.picker-open ? 180deg : 0deg;
+                    animate transform-rotation { duration: Theme.normal; easing: Motion.ease-out; }
+                }
+            }
+        }
+        if ConvertState.popular.length > 0: Chips { }
+        if ConvertState.no-targets != "": Text {
+            text: ConvertState.no-targets;
+            color: Theme.danger;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+    }
+
+    if ConvertState.selected-id != "": Options { }
+}
+
+component RunningView inherits VerticalLayout {
+    padding: 22px;
+    padding-top: 26px;
+    padding-bottom: 26px;
+    spacing: 14px;
+    HorizontalLayout {
+        spacing: 12px;
+        Spinner {
+            size: 18px;
+            y: 1px;
+        }
+        VerticalLayout {
+            spacing: 3px;
+            Text {
+                text: ConvertState.running-title;
+                color: Theme.text;
+                font-size: Theme.font-lg + 1px;
+                font-weight: 650;
+                overflow: elide;
+            }
+            Text {
+                text: ConvertState.stage;
+                color: Theme.text-3;
+                font-size: Theme.font-sm;
+                overflow: elide;
+            }
+        }
+        Text {
+            visible: ConvertState.progress-known;
+            text: round(ConvertState.progress * 100) + "%";
+            color: Theme.text-2;
+            font-size: Theme.font-md;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-stretch: 0;
+        }
+        Button {
+            y: (parent.height - self.height) / 2;
+            text: "Cancel";
+            shortcut-hint: "esc";
+            clicked => { ConvertState.cancel(); }
+        }
+    }
+    ProgressBar {
+        progress: ConvertState.progress;
+        indeterminate: !ConvertState.progress-known;
+    }
+}
+
+component DoneView inherits VerticalLayout {
+    padding: 22px;
+    padding-top: 22px;
+    spacing: 14px;
+    property <bool> shown: ConvertState.phase == "done";
+    HorizontalLayout {
+        spacing: 12px;
+        Rectangle {
+            width: 40px;
+            height: 40px;
+            border-radius: 20px;
+            background: ConvertState.all-ok ? Theme.ok-soft : Theme.danger-soft;
+            Icon {
+                source: ConvertState.all-ok ? @image-url("icons/check.svg") : @image-url("icons/alert.svg");
+                size: root.shown ? 20px : 6px;
+                colorize: ConvertState.all-ok ? Theme.ok : Theme.danger;
+                animate size { duration: 320ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            Text {
+                text: ConvertState.result-title;
+                color: Theme.text;
+                font-size: Theme.font-lg + 1px;
+                font-weight: 650;
+                overflow: elide;
+            }
+            Text {
+                text: ConvertState.result-subtitle;
+                color: Theme.text-3;
+                font-size: Theme.font-sm;
+                overflow: elide;
+            }
+        }
+    }
+    if ConvertState.results.length > 1 || !ConvertState.all-ok: Rectangle {
+        border-radius: Theme.radius;
+        background: Theme.panel-2;
+        height: min(list.preferred-height, 168px);
+        clip: true;
+        list := VerticalLayout {
+            padding: 6px;
+            for r in ConvertState.results: Rectangle {
+                height: r.ok ? 30px : 46px;
+                border-radius: Theme.radius-sm;
+                background: rta.has-hover && r.ok ? Theme.hover : transparent;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 8px;
+                    Icon {
+                        source: r.ok ? @image-url("icons/check-circle.svg") : @image-url("icons/x-circle.svg");
+                        colorize: r.ok ? Theme.ok : Theme.danger;
+                        size: 14px;
+                        y: r.ok ? (parent.height - self.height) / 2 : 8px;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Text {
+                            text: r.name;
+                            color: Theme.text-2;
+                            font-size: Theme.font-md;
+                            overflow: elide;
+                        }
+                        if !r.ok: Text {
+                            text: r.detail;
+                            color: Theme.danger;
+                            font-size: Theme.font-sm;
+                            overflow: elide;
+                        }
+                    }
+                }
+                rta := TouchArea {
+                    enabled: r.ok;
+                    mouse-cursor: pointer;
+                    clicked => { ConvertState.open-result(r.path); }
+                }
+            }
+        }
+    }
+}
+
+component ErrorView inherits VerticalLayout {
+    padding: 22px;
+    spacing: 14px;
+    HorizontalLayout {
+        spacing: 12px;
+        Rectangle {
+            width: 40px;
+            height: 40px;
+            border-radius: 20px;
+            background: Theme.danger-soft;
+            Icon {
+                source: @image-url("icons/alert.svg");
+                size: 20px;
+                colorize: Theme.danger;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: ConvertState.error-title;
+                color: Theme.text;
+                font-size: Theme.font-lg + 1px;
+                font-weight: 650;
+                wrap: word-wrap;
+            }
+            Text {
+                text: ConvertState.error-message;
+                color: Theme.text-2;
+                font-size: Theme.font-md;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+// --- format dropdown ------------------------------------------------------
+
+component FormatList inherits Rectangle {
+    callback picked(string);
+    public function reveal-active() {
+        if (ConvertState.active-index < 0) { return; }
+        let top = ConvertState.active-index * 34px;
+        if (top < -list.content-y) {
+            list.content-y = -top;
+        } else if (top + 34px > -list.content-y + list.visible-height) {
+            list.content-y = -(top + 34px - list.visible-height);
+        }
+    }
+    public function scroll-top() { list.content-y = 0; }
+
+    border-radius: Theme.radius + 1px;
+    background: Theme.raised;
+    border-width: 1px;
+    border-color: Theme.line-strong;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 10px;
+    drop-shadow-color: Theme.shadow;
+    clip: true;
+
+    VerticalLayout {
+        if ConvertState.rows.length == 0: Text {
+            height: 72px;
+            text: "No format matches “" + ConvertState.search + "”";
+            color: Theme.text-3;
+            font-size: Theme.font-md;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        list := ListView {
+            visible: ConvertState.rows.length > 0;
+            height: min(ConvertState.rows.length * 34px + 2px, 290px);
+            for row[i] in ConvertState.rows: Rectangle {
+                height: 34px;
+                property <bool> active: i == ConvertState.active-index;
+                if row.header: Text {
+                    x: 18px;
+                    y: parent.height - self.height - 5px;
+                    text: row.label;
+                    color: Theme.text-3;
+                    font-size: Theme.font-xs;
+                    font-weight: 700;
+                    letter-spacing: 0.7px;
+                }
+                if !row.header: Rectangle {
+                    x: 6px;
+                    width: parent.width - 12px;
+                    border-radius: Theme.radius-sm;
+                    background: active && row.available ? Theme.accent-soft : transparent;
+                    opacity: row.available ? 1 : 0.5;
+                    Rectangle {
+                        x: 0;
+                        y: 8px;
+                        width: 3px;
+                        height: parent.height - 16px;
+                        border-radius: 1.5px;
+                        background: Theme.accent;
+                        opacity: active && row.available ? 1 : 0;
+                    }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 10px;
+                        spacing: 10px;
+                        Text {
+                            width: 50px;
+                            text: row.label;
+                            color: Theme.text;
+                            font-size: Theme.font-md;
+                            font-weight: 650;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: row.available ? row.description : row.reason;
+                            color: Theme.text-3;
+                            font-size: Theme.font-md;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        if row.recent: Icon {
+                            source: @image-url("icons/clock.svg");
+                            size: 13px;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        if row.multi && row.available: Badge {
+                            text: "PAGES";
+                            y: (parent.height - self.height) / 2;
+                        }
+                        if row.id == ConvertState.selected-id: Icon {
+                            source: @image-url("icons/check.svg");
+                            size: 15px;
+                            colorize: Theme.accent-text;
+                            y: (parent.height - self.height) / 2;
+                        }
+                    }
+                    TouchArea {
+                        enabled: row.available;
+                        mouse-cursor: pointer;
+                        moved => { ConvertState.active-index = i; }
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.move) { ConvertState.active-index = i; }
+                        }
+                        clicked => { root.picked(row.id); }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            height: 30px;
+            background: Theme.panel-2;
+            Rectangle {
+                y: 0;
+                height: 1px;
+                background: Theme.line;
+            }
+            HorizontalLayout {
+                padding-left: 12px;
+                spacing: 14px;
+                alignment: start;
+                HorizontalLayout {
+                    spacing: 4px;
+                    Kbd { text: "↑"; y: 6px; }
+                    Kbd { text: "↓"; y: 6px; }
+                    Text { text: "navigate"; color: Theme.text-3; font-size: Theme.font-xs; vertical-alignment: center; }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    Kbd { text: "↵"; y: 6px; }
+                    Text { text: "select"; color: Theme.text-3; font-size: Theme.font-xs; vertical-alignment: center; }
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    Kbd { text: "esc"; y: 6px; }
+                    Text { text: "close"; color: Theme.text-3; font-size: Theme.font-xs; vertical-alignment: center; }
+                }
+            }
+        }
+    }
+}
+
+// --- the panel --------------------------------------------------------------
+
+export component ConvertPanel inherits Rectangle {
+    public function focus-search() {
+        if (ConvertState.phase == "ready") {
+            ready.focus-search();
+        } else {
+            keys.focus();
+        }
+    }
+    callback dragged-by(length, length);
+
+    property <string> phase: ConvertState.phase;
+    property <length> body-height: phase == "empty" ? empty.preferred-height
+        : phase == "ready" ? ready.preferred-height
+        : phase == "running" ? running.preferred-height
+        : phase == "done" ? done.preferred-height
+        : error.preferred-height;
+
+    width: 600px;
+    height: 48px + self.body-height + (phase == "running" || phase == "empty" ? 0px : 58px);
+    animate height { duration: 200ms; easing: Motion.ease-out; }
+    border-radius: Theme.radius-panel;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.dark ? #ffffff1f : #0000001a;
+    drop-shadow-blur: 48px;
+    drop-shadow-offset-y: 18px;
+    drop-shadow-color: Theme.shadow;
+
+    function step(dir: int) {
+        if (!ConvertState.picker-open) {
+            ConvertState.picker-open = true;
+            ConvertState.active-index = ConvertState.next-index(-1, 1);
+            dropdown.scroll-top();
+            return;
+        }
+        ConvertState.active-index = ConvertState.next-index(ConvertState.active-index, dir);
+        dropdown.reveal-active();
+    }
+
+    function on-key(event: KeyEvent) -> EventResult {
+        if (event.text == Key.DownArrow) { step(1); return accept; }
+        if (event.text == Key.UpArrow) { step(-1); return accept; }
+        if (event.text == Key.PageDown && ConvertState.picker-open) {
+            ConvertState.active-index = ConvertState.next-index(ConvertState.active-index, 8);
+            dropdown.reveal-active();
+            return accept;
+        }
+        if (event.text == Key.PageUp && ConvertState.picker-open) {
+            ConvertState.active-index = ConvertState.next-index(ConvertState.active-index, -8);
+            dropdown.reveal-active();
+            return accept;
+        }
+        if (event.text == Key.Return) {
+            if (ConvertState.picker-open) {
+                if (ConvertState.active-index >= 0 && ConvertState.active-index < ConvertState.rows.length) {
+                    ConvertState.choose(ConvertState.rows[ConvertState.active-index].id);
+                }
+                return accept;
+            }
+            if (ConvertState.can-convert) { ConvertState.convert(); }
+            return accept;
+        }
+        if (event.text == Key.Escape) {
+            if (ConvertState.picker-open) {
+                ConvertState.picker-open = false;
+                if (ConvertState.search != "") {
+                    ConvertState.search = "";
+                    ConvertState.search-edited("");
+                }
+                return accept;
+            }
+            ConvertState.close();
+            return accept;
+        }
+        if (event.text == Key.Tab && ConvertState.picker-open) {
+            ConvertState.picker-open = false;
+        }
+        if (event.modifiers.control && event.text == ",") {
+            ConvertState.open-settings("general");
+            return accept;
+        }
+        reject
+    }
+
+    // Swallow clicks on the panel so they don't reach the scrim.
+    TouchArea {
+        clicked => {
+            if (ConvertState.picker-open) { ConvertState.picker-open = false; }
+        }
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (ConvertState.phase == "running") { ConvertState.cancel(); } else { ConvertState.close(); }
+                return accept;
+            }
+            if (event.text == Key.Return) {
+                if (ConvertState.phase == "done") {
+                    if (ConvertState.can-open) { ConvertState.open-output(); }
+                    return accept;
+                }
+                if (ConvertState.phase == "error") { ConvertState.retry(); return accept; }
+                if (ConvertState.phase == "ready") { return root.on-key(event); }
+            }
+            if (event.modifiers.control && event.text == ",") {
+                ConvertState.open-settings("general");
+                return accept;
+            }
+            reject
+        }
+    }
+
+    // header
+    header := Rectangle {
+        y: 0;
+        height: 48px;
+        drag := TouchArea {
+            property <length> px;
+            property <length> py;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    self.px = self.mouse-x;
+                    self.py = self.mouse-y;
+                }
+            }
+            moved => {
+                if (self.pressed) { root.dragged-by(self.mouse-x - self.px, self.mouse-y - self.py); }
+            }
+        }
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 10px;
+            spacing: 8px;
+            Image {
+                source: @image-url("logo.png");
+                width: 20px;
+                height: 20px;
+                y: (parent.height - self.height) / 2;
+            }
+            Text {
+                text: "Nutshell";
+                color: Theme.text;
+                font-size: Theme.font-md;
+                font-weight: 650;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            IconButton {
+                y: (parent.height - self.height) / 2;
+                icon: @image-url("icons/sliders.svg");
+                label: "Settings";
+                clicked => { ConvertState.open-settings("general"); }
+            }
+            IconButton {
+                y: (parent.height - self.height) / 2;
+                icon: @image-url("icons/x.svg");
+                label: "Close";
+                clicked => { ConvertState.close(); }
+            }
+        }
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Theme.line;
+        }
+    }
+
+    // body: each state view is laid out at the top; only the active one is visible.
+    body := Rectangle {
+        y: header.height;
+        height: root.body-height;
+        clip: true;
+
+        empty := EmptyView {
+            y: 0;
+            width: parent.width;
+            opacity: root.phase == "empty" ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: Theme.normal; }
+        }
+        ready := ReadyView {
+            y: 0;
+            width: parent.width;
+            opacity: root.phase == "ready" ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: Theme.normal; }
+            key(event) => { root.on-key(event) }
+            field-clicked => {
+                ConvertState.picker-open = !ConvertState.picker-open;
+                if (ConvertState.picker-open) {
+                    ConvertState.active-index = ConvertState.next-index(-1, 1);
+                    dropdown.scroll-top();
+                }
+            }
+        }
+        running := RunningView {
+            y: 0;
+            width: parent.width;
+            opacity: root.phase == "running" ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: Theme.normal; }
+        }
+        done := DoneView {
+            y: 0;
+            width: parent.width;
+            opacity: root.phase == "done" ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: Theme.normal; }
+        }
+        error := ErrorView {
+            y: 0;
+            width: parent.width;
+            opacity: root.phase == "error" ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: Theme.normal; }
+        }
+    }
+
+    // footer
+    footer := Rectangle {
+        y: header.height + body.height;
+        height: 58px;
+        visible: root.phase == "ready" || root.phase == "done" || root.phase == "error";
+        background: Theme.panel-2.with-alpha(0.6);
+        border-bottom-left-radius: Theme.radius-panel - 1px;
+        border-bottom-right-radius: Theme.radius-panel - 1px;
+        x: 1px;
+        width: root.width - 2px;
+        Rectangle {
+            y: 0;
+            height: 1px;
+            background: Theme.line;
+        }
+        HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 14px;
+            spacing: 8px;
+            alignment: space-between;
+
+            if root.phase == "ready": HorizontalLayout {
+                spacing: 7px;
+                horizontal-stretch: 1;
+                Icon {
+                    source: ConvertState.conflict != "" ? @image-url("icons/alert.svg") : @image-url("icons/folder.svg");
+                    size: 14px;
+                    colorize: ConvertState.conflict != "" ? Theme.accent-text : Theme.text-3;
+                    y: (parent.height - self.height) / 2;
+                }
+                Text {
+                    text: ConvertState.conflict != "" ? ConvertState.conflict : ConvertState.output-hint;
+                    color: ConvertState.conflict != "" ? Theme.accent-text : Theme.text-3;
+                    font-size: Theme.font-sm;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+            if root.phase == "ready": Button {
+                y: (parent.height - self.height) / 2;
+                h: 34px;
+                kind: ButtonKind.primary;
+                text: ConvertState.convert-label;
+                shortcut-hint: "↵";
+                enabled: ConvertState.can-convert;
+                clicked => { ConvertState.convert(); }
+            }
+
+            if root.phase == "done": Button {
+                y: (parent.height - self.height) / 2;
+                kind: ButtonKind.ghost;
+                text: "Convert another";
+                clicked => { ConvertState.convert-another(); }
+            }
+            if root.phase == "done": HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Button {
+                    y: (parent.height - self.height) / 2;
+                    text: "Show in Folder";
+                    has-icon: true;
+                    icon: @image-url("icons/folder.svg");
+                    enabled: ConvertState.can-open;
+                    clicked => { ConvertState.reveal-output(); }
+                }
+                Button {
+                    y: (parent.height - self.height) / 2;
+                    h: 34px;
+                    kind: ButtonKind.primary;
+                    text: "Open";
+                    shortcut-hint: "↵";
+                    enabled: ConvertState.can-open;
+                    clicked => { ConvertState.open-output(); }
+                }
+            }
+
+            if root.phase == "error": Button {
+                y: (parent.height - self.height) / 2;
+                kind: ButtonKind.ghost;
+                text: "Back";
+                clicked => { ConvertState.back(); }
+            }
+            if root.phase == "error": HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                if ConvertState.error-action != "": Button {
+                    y: (parent.height - self.height) / 2;
+                    text: ConvertState.error-action;
+                    clicked => { ConvertState.error-action-clicked(); }
+                }
+                Button {
+                    y: (parent.height - self.height) / 2;
+                    h: 34px;
+                    kind: ButtonKind.primary;
+                    text: "Try again";
+                    shortcut-hint: "↵";
+                    clicked => { ConvertState.retry(); }
+                }
+            }
+        }
+    }
+
+    // dropdown last so it paints above everything else
+    dropdown := FormatList {
+        x: ready.field-pos.x - root.absolute-position.x;
+        y: ready.field-pos.y - root.absolute-position.y + ready.field-height + 6px;
+        width: ready.field-width;
+        visible: root.phase == "ready" && ConvertState.picker-open;
+        opacity: self.visible ? 1 : 0;
+        picked(id) => { ConvertState.choose(id); }
+    }
+}

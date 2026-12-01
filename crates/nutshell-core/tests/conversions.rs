@@ -7,8 +7,9 @@
 //! `pdfinfo`, media with `ffprobe`, office files by structure, and text
 //! content is checked to have survived the conversion.
 //!
-//! Set NUTSHELL_REQUIRE_ALL_TOOLS=1 to fail instead of skipping routes whose
-//! external tools are missing.
+//! Set NUTSHELL_REQUIRE_ALL_TOOLS=1 to fail instead of skipping routes (and
+//! tests) whose external tools — for conversion or for validating the
+//! result — are missing.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -16,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use nutshell_core::conversion::{
-    self, output::Collision, registry, tools, ConvertOptions, ItemResult, Progress, ProgressFn, Request,
+    self, output::Collision, registry, registry::Tool, tools, ConvertOptions, ItemResult, Progress, ProgressFn, Request,
 };
 use nutshell_core::formats::{self, detect};
 use sha2::{Digest, Sha256};
@@ -33,6 +34,36 @@ fn fixture(fmt: &str) -> PathBuf {
 
 fn sha(p: &Path) -> Vec<u8> {
     Sha256::digest(std::fs::read(p).unwrap()).to_vec()
+}
+
+/// An external program, found where Nutshell itself would find it.
+fn tool_cmd(bin: &str) -> std::process::Command {
+    std::process::Command::new(tools::locate(bin).unwrap_or_else(|| bin.into()))
+}
+
+fn require_all() -> bool {
+    std::env::var("NUTSHELL_REQUIRE_ALL_TOOLS").is_ok()
+}
+
+/// True if all of `needed` are installed; otherwise the caller skips its
+/// check (with a note), unless NUTSHELL_REQUIRE_ALL_TOOLS is set.
+fn have(needed: &[Tool]) -> bool {
+    let missing: Vec<&str> = needed.iter().filter(|&&t| !tools::available(t)).map(|t| t.name()).collect();
+    if missing.is_empty() {
+        return true;
+    }
+    assert!(!require_all(), "NUTSHELL_REQUIRE_ALL_TOOLS is set but {} missing", missing.join(", "));
+    eprintln!("skipping a check that needs {}", missing.join(", "));
+    false
+}
+
+/// Tools the validator needs to check an output of this format.
+fn validation_tool(to: &str) -> Option<Tool> {
+    match to {
+        "pdf" => Some(Tool::Poppler),
+        t if formats::is_video(t) || formats::is_audio(t) => Some(Tool::Ffmpeg),
+        _ => None,
+    }
 }
 
 fn noop() -> ProgressFn {
@@ -84,7 +115,7 @@ fn sheet_text(p: &Path) -> Option<String> {
 }
 
 fn pdf_text(p: &Path) -> Option<String> {
-    let out = std::process::Command::new("pdftotext").arg(p).arg("-").output().ok()?;
+    let out = tool_cmd("pdftotext").arg(p).arg("-").output().ok()?;
     Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
@@ -100,7 +131,7 @@ fn text_of(p: &Path, fmt: &str) -> Option<String> {
 }
 
 fn probe_streams(p: &Path) -> Result<(f64, bool, bool), String> {
-    let out = std::process::Command::new("ffprobe")
+    let out = tool_cmd("ffprobe")
         .args(["-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "default=nw=1"])
         .arg(p)
         .output()
@@ -144,7 +175,7 @@ fn validate(path: &Path, from: &str, to: &str) -> Result<(), String> {
             }
         }
         "pdf" => {
-            let out = std::process::Command::new("pdfinfo").arg(path).output().unwrap();
+            let out = tool_cmd("pdfinfo").arg(path).output().unwrap();
             let t = String::from_utf8_lossy(&out.stdout);
             let pages: u32 = t.lines().find_map(|l| l.strip_prefix("Pages:")).map(|v| v.trim().parse().unwrap_or(0)).unwrap_or(0);
             if !out.status.success() || pages == 0 {
@@ -183,7 +214,7 @@ fn validate(path: &Path, from: &str, to: &str) -> Result<(), String> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn every_registered_route_produces_valid_output() {
     tools::refresh();
-    let require_all = std::env::var("NUTSHELL_REQUIRE_ALL_TOOLS").is_ok();
+    let require_all = require_all();
     let results: Arc<Mutex<BTreeMap<String, Result<usize, String>>>> = Default::default();
     let sem = Arc::new(tokio::sync::Semaphore::new(6));
     let mut handles = vec![];
@@ -192,6 +223,10 @@ async fn every_registered_route_produces_valid_output() {
     for route in registry::ROUTES.iter() {
         if let Some(t) = tools::missing_for(route.requires()) {
             skipped.push(format!("{}→{} ({})", route.from, route.to, t.name()));
+            continue;
+        }
+        if let Some(t) = validation_tool(route.to).filter(|&t| !tools::available(t)) {
+            skipped.push(format!("{}→{} (validating needs {})", route.from, route.to, t.name()));
             continue;
         }
         let input = fixture(route.from);
@@ -237,16 +272,19 @@ async fn every_registered_route_produces_valid_output() {
 #[tokio::test]
 async fn corrupt_files_fail_gracefully() {
     let cases = [
-        ("random.pdf", "png"),
-        ("truncated.pdf", "png"),
-        ("truncated.pdf", "txt"),
-        ("truncated.docx", "pdf"),
-        ("truncated.png", "jpg"),
-        ("empty.xlsx", "csv"),
-        ("text-as.xlsx", "csv"),
-        ("truncated.mp4", "mp3"),
+        ("random.pdf", "png", Some(Tool::Poppler)),
+        ("truncated.pdf", "png", Some(Tool::Poppler)),
+        ("truncated.pdf", "txt", Some(Tool::Poppler)),
+        ("truncated.docx", "pdf", Some(Tool::LibreOffice)),
+        ("truncated.png", "jpg", None),
+        ("empty.xlsx", "csv", None),
+        ("text-as.xlsx", "csv", None),
+        ("truncated.mp4", "mp3", Some(Tool::Ffmpeg)),
     ];
-    for (name, to) in cases {
+    for (name, to, tool) in cases {
+        if !have(tool.as_slice()) {
+            continue;
+        }
         let input = fixtures().join("corrupt").join(name);
         let out = tempfile::tempdir().unwrap();
         let res = run(vec![input], to, out.path(), Default::default()).await;
@@ -298,7 +336,11 @@ async fn overwrite_mode_replaces_previous_output_only() {
 #[tokio::test]
 async fn hostile_and_unicode_file_names() {
     let dir = tempfile::tempdir().unwrap();
+    // `"` can't appear in Windows file names; `&` and `%` matter to cmd.exe.
+    #[cfg(unix)]
     let names = ["-rf.png", "a b; rm -rf ~.png", "$(touch pwned).png", "Фото «日本» ü.png", "quote's \"x\".png"];
+    #[cfg(windows)]
+    let names = ["-rf.png", "a b & mkdir pwned.png", "$(touch pwned) %PATH%.png", "Фото «日本» ü.png", "quote's ^x.png"];
     for n in names {
         let p = dir.path().join(n);
         std::fs::copy(fixture("png"), &p).unwrap();
@@ -309,14 +351,18 @@ async fn hostile_and_unicode_file_names() {
         assert!(pdf.file_name().unwrap().to_string_lossy().ends_with(".pdf"));
     }
     // Same through LibreOffice and FFmpeg, which receive the path as an argument.
-    let p = dir.path().join("-weird $name.docx");
-    std::fs::copy(fixture("docx"), &p).unwrap();
-    let res = run(vec![p], "pdf", dir.path(), Default::default()).await;
-    assert!(res[0].error.is_none(), "{:?}", res[0].error);
-    let p = dir.path().join("-i evil.mp3");
-    std::fs::copy(fixture("mp3"), &p).unwrap();
-    let res = run(vec![p], "wav", dir.path(), Default::default()).await;
-    assert!(res[0].error.is_none(), "{:?}", res[0].error);
+    if have(&[Tool::LibreOffice]) {
+        let p = dir.path().join("-weird $name.docx");
+        std::fs::copy(fixture("docx"), &p).unwrap();
+        let res = run(vec![p], "pdf", dir.path(), Default::default()).await;
+        assert!(res[0].error.is_none(), "{:?}", res[0].error);
+    }
+    if have(&[Tool::Ffmpeg]) {
+        let p = dir.path().join("-i evil.mp3");
+        std::fs::copy(fixture("mp3"), &p).unwrap();
+        let res = run(vec![p], "wav", dir.path(), Default::default()).await;
+        assert!(res[0].error.is_none(), "{:?}", res[0].error);
+    }
     assert!(!dir.path().join("pwned").exists());
 }
 
@@ -329,6 +375,9 @@ async fn relative_paths_are_rejected() {
 
 #[tokio::test]
 async fn multi_page_pdf_goes_into_folder_and_respects_range() {
+    if !have(&[Tool::Poppler]) {
+        return;
+    }
     let out = tempfile::tempdir().unwrap();
     let res = run(vec![fixture("pdf")], "png", out.path(), ConvertOptions { dpi: Some(50), ..Default::default() }).await;
     let item = &res[0];
@@ -371,6 +420,9 @@ async fn xlsx_sheet_selection() {
 
 #[tokio::test]
 async fn images_combine_into_one_pdf() {
+    if !have(&[Tool::Poppler]) {
+        return; // pdfinfo checks the result
+    }
     let out = tempfile::tempdir().unwrap();
     let req = Request {
         inputs: vec![fixture("png"), fixture("jpg"), fixture("webp")],
@@ -383,7 +435,7 @@ async fn images_combine_into_one_pdf() {
     let res = conversion::execute(req, CancellationToken::new(), noop()).await;
     assert_eq!(res.len(), 1);
     let pdf = &res[0].outputs[0];
-    let info = String::from_utf8(std::process::Command::new("pdfinfo").arg(pdf).output().unwrap().stdout).unwrap();
+    let info = String::from_utf8(tool_cmd("pdfinfo").arg(pdf).output().unwrap().stdout).unwrap();
     assert!(info.contains("Pages:           3"), "{info}");
     assert!(info.contains("792 x 612") || info.contains("612 x 792"), "{info}");
 }
@@ -398,10 +450,13 @@ async fn batch_continues_after_a_bad_file() {
 
 #[tokio::test]
 async fn cancellation_stops_work_and_cleans_up() {
+    if !have(&[Tool::Ffmpeg]) {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     // 60 s of video takes a while to encode as VP9.
     let src = dir.path().join("long.mp4");
-    let st = std::process::Command::new("ffmpeg")
+    let st = tool_cmd("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=640x480:rate=30", "-t", "60", "-c:v", "libx264", "-preset", "ultrafast"])
         .arg(&src)
         .status()
@@ -434,8 +489,11 @@ async fn cancellation_stops_work_and_cleans_up() {
     assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0, "output left after cancel");
     let s = seen.lock().unwrap();
     assert!(s.iter().any(|&f| f > 0.0 && f < 1.0), "no intermediate progress reported: {s:?}");
-    // No ffmpeg left running for our file
+    // No ffmpeg left running for our file (on Windows the Job Object
+    // guarantees this; see process::tests::cancellation_kills_grandchildren).
+    #[cfg(unix)]
     let ps = std::process::Command::new("pgrep").args(["-f", "long.mp4"]).output().unwrap();
+    #[cfg(unix)]
     assert!(ps.stdout.is_empty(), "ffmpeg still running after cancel");
 }
 

@@ -2,8 +2,9 @@
 //!
 //! LibreOffice refuses to start a second instance on the same user profile,
 //! so if the user has LibreOffice open a naive `soffice --convert-to` silently
-//! does nothing. We use a dedicated profile under ~/.cache/nutshell and
-//! serialise conversions through a mutex.
+//! does nothing. We use a dedicated profile under ~/.cache/nutshell
+//! (%LOCALAPPDATA%\Nutshell on Windows) and serialise conversions through
+//! a mutex.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -18,16 +19,45 @@ use crate::conversion::{ConvertError, Ctx, Produced};
 static LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 
 fn profile_url() -> String {
-    let dir = dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("nutshell").join("libreoffice-profile");
+    let dir = dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join(crate::branding::DATA_DIR_NAME)
+        .join("libreoffice-profile");
     let _ = std::fs::create_dir_all(&dir);
-    format!("file://{}", percent_encode_path(&dir))
+    file_url(&dir)
 }
 
+/// `file://` URL for an absolute path, as LibreOffice's `-env:` options
+/// expect: `file:///home/a%20b` on Unix, `file:///C:/Users/a%20b` on Windows.
+pub fn file_url(p: &Path) -> String {
+    format!("file://{}", percent_encode_path(p))
+}
+
+#[cfg(unix)]
 fn percent_encode_path(p: &Path) -> String {
     use std::os::unix::ffi::OsStrExt;
+    percent_encode(p.as_os_str().as_bytes(), b"/-_.~")
+}
+
+#[cfg(windows)]
+fn percent_encode_path(p: &Path) -> String {
+    let raw = p.to_string_lossy();
+    // Verbatim paths (as returned by fs::canonicalize) aren't valid in URLs.
+    let plain = match raw.strip_prefix(r"\\?\UNC\") {
+        Some(unc) => format!(r"\\{unc}"),
+        None => raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string(),
+    };
+    let text = plain.replace('\\', "/");
+    // `C:/x` becomes `/C:/x` (after an empty URL host); for a UNC path
+    // `//server/share` the server is the host.
+    let text = text.strip_prefix("//").map(str::to_string).unwrap_or_else(|| format!("/{text}"));
+    percent_encode(text.as_bytes(), b"/-_.~:")
+}
+
+fn percent_encode(bytes: &[u8], keep: &[u8]) -> String {
     let mut s = String::new();
-    for &b in p.as_os_str().as_bytes() {
-        if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
+    for &b in bytes {
+        if b.is_ascii_alphanumeric() || keep.contains(&b) {
             s.push(b as char);
         } else {
             s.push_str(&format!("%{b:02X}"));
@@ -108,11 +138,11 @@ pub async fn convert(ctx: &Ctx, input: &Path, from: &str, to: &str) -> Result<Ve
     args.push(outdir.clone().into());
     args.push(input.as_os_str().to_owned());
 
-    let spec = Spec::new("soffice")
-        .args(args)
-        .timeout(Duration::from_secs(15 * 60))
-        .env("SAL_USE_VCLPLUGIN", "svp")
-        .cwd(&ctx.work);
+    let spec = Spec::new("soffice").args(args).timeout(Duration::from_secs(15 * 60)).cwd(&ctx.work);
+    // Headless rendering without a display server; Windows has only its own
+    // VCL backend and needs no display.
+    #[cfg(unix)]
+    let spec = spec.env("SAL_USE_VCLPLUGIN", "svp");
     let out = process::run(spec, &ctx.cancel, |_| {}).await?;
 
     let produced = find_output(&outdir, to);
@@ -157,8 +187,18 @@ mod tests {
         assert_eq!(import_filter("docx", "pdf", Path::new("/x.docx")), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn profile_path_is_url_encoded() {
         assert_eq!(percent_encode_path(Path::new("/home/a b/ç")), "/home/a%20b/%C3%A7");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn profile_path_is_url_encoded() {
+        assert_eq!(file_url(Path::new(r"C:\Users\a b\ç")), "file:///C:/Users/a%20b/%C3%A7");
+        assert_eq!(file_url(Path::new(r"\\server\share\x")), "file://server/share/x");
+        assert_eq!(file_url(Path::new(r"\\?\C:\x y")), "file:///C:/x%20y");
+        assert_eq!(file_url(Path::new(r"\\?\UNC\server\share")), "file://server/share");
     }
 }

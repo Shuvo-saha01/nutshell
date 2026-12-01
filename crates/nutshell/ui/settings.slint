@@ -1,0 +1,996 @@
+// Settings & history window.
+
+import { ScrollView, ComboBox, Palette } from "std-widgets.slint";
+import { Theme, Motion } from "theme.slint";
+import { Icon, Button, ButtonKind, IconButton, Kbd, Badge, Switch, Segmented, Field, Slider, Spinner, ProgressBar, SettingRow, Card, SectionTitle } from "widgets.slint";
+
+export struct ConflictRow {
+    source: string,
+    action: string,
+    system: bool,
+}
+
+export struct ToolRow {
+    name: string,
+    installed: bool,
+    version: string,
+    path: string,
+    command: string,
+    routes: int,
+    examples: string,
+}
+
+export struct HistoryRow {
+    id: int,
+    when: string,
+    when-full: string,
+    name: string,
+    input: string,
+    route: string,
+    ok: bool,
+    cancelled: bool,
+    detail: string,
+    output: string,
+    has-output: bool,
+}
+
+export global Prefs {
+    // general
+    in-out property <bool> launch-on-startup;
+    in-out property <bool> keep-running: true;
+    in-out property <bool> notifications: true;
+    in-out property <string> theme: "system";
+    in-out property <string> output-mode: "beside";
+    in-out property <string> output-folder;
+    in-out property <bool> remember-last-format: true;
+    in-out property <bool> check-updates: true;
+    in property <bool> autostart-supported: true;
+
+    // shortcut
+    in property <string> shortcut: "Super+Shift+C";
+    in property <bool> recording;
+    in property <string> recorded;
+    in property <string> shortcut-backend;
+    in property <bool> shortcut-ok;
+    in property <string> shortcut-message;
+    in property <[ConflictRow]> conflicts;
+    in property <string> manual-command;
+    in property <bool> manual-mode;
+    in property <string> environment;
+    in property <string> record-error;
+
+    // conversion defaults
+    in-out property <float> image-quality: 90;
+    in-out property <string> pdf-page-size: "a4";
+    in-out property <string> raster-dpi: "150";
+    in-out property <string> collision: "keepBoth";
+    in-out property <bool> history-enabled: true;
+    in-out property <string> history-limit: "500";
+
+    // dependencies
+    in property <[ToolRow]> tools;
+    in property <string> install-all;
+    in property <string> package-manager;
+    in property <bool> deps-busy;
+    in property <string> fm-name;
+    in property <bool> fm-installed;
+    in property <bool> fm-prerequisites;
+    in property <string> fm-prerequisite-hint;
+    in property <string> fm-installed-where;
+    in property <bool> fm-active;
+    in property <bool> fm-running;
+    in property <bool> fm-can-restart;
+    in property <string> fm-message;
+
+    // history
+    in property <[HistoryRow]> history;
+    in property <int> history-total;
+    in property <bool> history-has-more;
+
+    // about
+    in property <string> version;
+    in property <string> install-method;
+    in property <string> update-status;
+    in property <bool> update-available;
+    in property <bool> update-busy;
+    in property <float> update-progress: -1;
+    in property <string> update-button: "Check for Updates";
+    in property <string> update-notes;
+    in property <string> repository;
+
+    callback save();
+    callback choose-output-folder();
+    callback start-recording();
+    callback record-key(string, bool, bool, bool, bool) -> bool;
+    callback cancel-recording();
+    callback reset-shortcut();
+    callback refresh-dependencies();
+    callback install-integration();
+    callback restart-file-manager();
+    callback history-open(string);
+    callback history-reveal(string);
+    callback history-delete(int);
+    callback history-clear();
+    callback history-more();
+    callback check-for-updates();
+    callback install-update();
+    callback open-url(string);
+    callback convert-files();
+    callback quit();
+}
+
+component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> active;
+    callback clicked;
+    height: 32px;
+    border-radius: Theme.radius-sm;
+    background: active ? Theme.accent-soft : ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: Theme.fast; }
+    accessible-role: tab;
+    accessible-label: label;
+    accessible-item-selected: active;
+    HorizontalLayout {
+        padding-left: 10px;
+        spacing: 10px;
+        Icon {
+            source: root.icon;
+            size: 16px;
+            colorize: root.active ? Theme.accent-text : Theme.text-3;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: root.label;
+            color: root.active ? Theme.text : Theme.text-2;
+            font-size: Theme.font-md;
+            font-weight: root.active ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component PageTitle inherits VerticalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    spacing: 4px;
+    padding-bottom: 6px;
+    Text {
+        text: root.title;
+        color: Theme.text;
+        font-size: Theme.font-2xl;
+        font-weight: 700;
+    }
+    if root.subtitle != "": Text {
+        text: root.subtitle;
+        color: Theme.text-3;
+        font-size: Theme.font-md;
+        wrap: word-wrap;
+    }
+}
+
+component CodeLine inherits Rectangle {
+    in property <string> text;
+    border-radius: Theme.radius-sm;
+    background: Theme.panel-2;
+    border-width: 1px;
+    border-color: Theme.line;
+    min-height: 34px;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 4px;
+        spacing: 6px;
+        ti := TextInput {
+            text: root.text;
+            read-only: true;
+            color: Theme.text-2;
+            font-family: "monospace";
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            single-line: false;
+            wrap: word-wrap;
+            selection-background-color: Theme.accent-soft.with-alpha(0.5);
+            selection-foreground-color: Theme.text;
+        }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: @image-url("icons/copy.svg");
+            label: "Copy";
+            clicked => {
+                ti.select-all();
+                ti.copy();
+                ti.clear-selection();
+            }
+        }
+    }
+}
+
+component StatusDot inherits Rectangle {
+    in property <bool> ok;
+    width: 8px;
+    height: 8px;
+    border-radius: 4px;
+    background: ok ? Theme.ok : Theme.danger;
+}
+
+// --- pages -----------------------------------------------------------------
+
+component GeneralPage inherits VerticalLayout {
+    spacing: 18px;
+    PageTitle { title: "General"; }
+    Card {
+        SettingRow {
+            title: "Launch at login";
+            description: "Start quietly in the background so the shortcut works right away.";
+            Switch {
+                label: "Launch at login";
+                enabled: Prefs.autostart-supported;
+                checked <=> Prefs.launch-on-startup;
+                toggled => { Prefs.save(); }
+            }
+        }
+        SettingRow {
+            title: "Keep running in the background";
+            description: "Closing windows keeps Nutshell available in the tray. Quit from the tray menu.";
+            Switch {
+                label: "Keep running";
+                checked <=> Prefs.keep-running;
+                toggled => { Prefs.save(); }
+            }
+        }
+        SettingRow {
+            title: "Notifications";
+            description: "Notify when a conversion finishes while the panel is closed.";
+            Switch {
+                label: "Notifications";
+                checked <=> Prefs.notifications;
+                toggled => { Prefs.save(); }
+            }
+        }
+        SettingRow {
+            title: "Appearance";
+            last: true;
+            Segmented {
+                values: ["system", "light", "dark"];
+                labels: ["System", "Light", "Dark"];
+                value <=> Prefs.theme;
+                changed => { Prefs.save(); }
+            }
+        }
+    }
+    SectionTitle { text: "OUTPUT"; }
+    Card {
+        SettingRow {
+            title: "Save converted files";
+            description: Prefs.output-mode == "folder" ? (Prefs.output-folder == "" ? "Choose a folder." : Prefs.output-folder) : "Next to the original file.";
+            HorizontalLayout {
+                spacing: 8px;
+                Segmented {
+                    values: ["beside", "folder"];
+                    labels: ["Next to original", "In a folder"];
+                    value <=> Prefs.output-mode;
+                    changed(v) => {
+                        if (v == "folder" && Prefs.output-folder == "") {
+                            Prefs.choose-output-folder();
+                        } else {
+                            Prefs.save();
+                        }
+                    }
+                }
+                if Prefs.output-mode == "folder": Button {
+                    text: "Choose…";
+                    clicked => { Prefs.choose-output-folder(); }
+                }
+            }
+        }
+        SettingRow {
+            title: "Remember last format";
+            description: "Preselect the format you last converted each file type to.";
+            last: true;
+            Switch {
+                label: "Remember last format";
+                checked <=> Prefs.remember-last-format;
+                toggled => { Prefs.save(); }
+            }
+        }
+    }
+}
+
+component ShortcutPage inherits VerticalLayout {
+    spacing: 18px;
+    PageTitle {
+        title: "Shortcut";
+        subtitle: "Select files in your file manager, press the shortcut, pick a format.";
+    }
+    Card {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    spacing: 4px;
+                    alignment: center;
+                    Text {
+                        text: "Convert selected files";
+                        color: Theme.text;
+                        font-size: Theme.font-lg;
+                        font-weight: 600;
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        StatusDot {
+                            ok: Prefs.shortcut-ok;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        Text {
+                            text: Prefs.shortcut-backend;
+                            color: Theme.text-3;
+                            font-size: Theme.font-sm;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+                recorder := Rectangle {
+                    width: 220px;
+                    height: 44px;
+                    border-radius: Theme.radius;
+                    background: Prefs.recording ? Theme.accent-soft : Theme.panel-2;
+                    border-width: 1px;
+                    border-color: Prefs.recording ? Theme.accent : Theme.line-strong;
+                    animate background, border-color { duration: Theme.fast; }
+                    accessible-role: button;
+                    accessible-label: "Shortcut: " + Prefs.shortcut + ". Activate to record a new one.";
+                    Text {
+                        text: Prefs.recording ? (Prefs.recorded == "" ? "Press keys…" : Prefs.recorded) : Prefs.shortcut;
+                        color: Prefs.recording ? Theme.accent-text : Theme.text;
+                        font-size: Theme.font-lg;
+                        font-weight: 650;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if (!Prefs.recording) {
+                                Prefs.start-recording();
+                                rec-keys.focus();
+                            }
+                        }
+                    }
+                    rec-keys := FocusScope {
+                        enabled: Prefs.recording;
+                        key-pressed(e) => {
+                            if (e.text == Key.Escape && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !e.modifiers.shift) {
+                                Prefs.cancel-recording();
+                                return accept;
+                            }
+                            if (Prefs.record-key(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift, e.modifiers.meta)) {
+                                return accept;
+                            }
+                            accept
+                        }
+                        focus-changed-event(reason) => {
+                            if (!self.has-focus && Prefs.recording) { Prefs.cancel-recording(); }
+                        }
+                    }
+                }
+            }
+            if Prefs.recording: Text {
+                text: "Press the new combination. Use at least one of Super, Ctrl or Alt. Esc cancels.";
+                color: Theme.text-3;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+            }
+            if Prefs.record-error != "": Text {
+                text: Prefs.record-error;
+                color: Theme.danger;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+            }
+            if Prefs.shortcut-message != "": Text {
+                text: Prefs.shortcut-message;
+                color: Prefs.shortcut-ok ? Theme.text-2 : Theme.accent-text;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+            }
+            for c in Prefs.conflicts: HorizontalLayout {
+                spacing: 8px;
+                Icon {
+                    source: @image-url("icons/alert.svg");
+                    size: 14px;
+                    colorize: c.system ? Theme.danger : Theme.accent-text;
+                    y: 1px;
+                }
+                Text {
+                    text: c.system ? "Also used by " + c.source + ": " + c.action + ". The system takes it first."
+                                   : "Overrides “" + c.action + "” in apps while Nutshell runs.";
+                    color: c.system ? Theme.danger : Theme.accent-text;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                Button {
+                    text: "Reset to Default";
+                    has-icon: true;
+                    icon: @image-url("icons/refresh.svg");
+                    clicked => { Prefs.reset-shortcut(); }
+                }
+            }
+        }
+    }
+    if Prefs.manual-mode: SectionTitle { text: "SET IT UP MANUALLY"; }
+    if Prefs.manual-mode: Card {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+            Text {
+                text: "This desktop doesn't let apps register global shortcuts. Add a custom shortcut in your desktop's keyboard settings that runs:";
+                color: Theme.text-2;
+                font-size: Theme.font-md;
+                wrap: word-wrap;
+            }
+            CodeLine { text: Prefs.manual-command; }
+        }
+    }
+    Text {
+        text: Prefs.environment;
+        color: Theme.text-3;
+        font-size: Theme.font-sm;
+    }
+}
+
+component ConversionPage inherits VerticalLayout {
+    spacing: 18px;
+    PageTitle { title: "Conversion"; subtitle: "Defaults for new conversions. You can still change them per conversion."; }
+    Card {
+        SettingRow {
+            title: "Image quality";
+            description: "JPG and WebP. 100 makes WebP lossless.";
+            HorizontalLayout {
+                spacing: 10px;
+                Slider {
+                    width: 180px;
+                    minimum: 10;
+                    maximum: 100;
+                    label: "Image quality";
+                    value <=> Prefs.image-quality;
+                    changed => { Prefs.save(); }
+                }
+                Text {
+                    width: 40px;
+                    text: round(Prefs.image-quality) + "%";
+                    color: Theme.text-2;
+                    font-size: Theme.font-md;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                }
+            }
+        }
+        SettingRow {
+            title: "PDF page size";
+            description: "For images converted to PDF.";
+            Segmented {
+                small: true;
+                values: ["a4", "letter", "legal", "fit"];
+                labels: ["A4", "Letter", "Legal", "Fit image"];
+                value <=> Prefs.pdf-page-size;
+                changed => { Prefs.save(); }
+            }
+        }
+        SettingRow {
+            title: "PDF to image resolution";
+            last: true;
+            Segmented {
+                small: true;
+                values: ["72", "150", "300", "600"];
+                labels: ["72", "150", "300", "600 dpi"];
+                value <=> Prefs.raster-dpi;
+                changed => { Prefs.save(); }
+            }
+        }
+    }
+    SectionTitle { text: "FILES"; }
+    Card {
+        SettingRow {
+            title: "If the output file already exists";
+            description: Prefs.collision == "keepBoth" ? "Add a number: report (1).pdf. Nothing is ever overwritten." : "Replace it. The original input file is never touched.";
+            last: true;
+            Segmented {
+                values: ["keepBoth", "overwrite"];
+                labels: ["Keep both", "Replace"];
+                value <=> Prefs.collision;
+                changed => { Prefs.save(); }
+            }
+        }
+    }
+    SectionTitle { text: "HISTORY"; }
+    Card {
+        SettingRow {
+            title: "Keep conversion history";
+            description: "Stored only on this computer.";
+            Switch {
+                label: "Keep history";
+                checked <=> Prefs.history-enabled;
+                toggled => { Prefs.save(); }
+            }
+        }
+        SettingRow {
+            title: "Remember up to";
+            last: true;
+            Segmented {
+                small: true;
+                values: ["100", "500", "2000"];
+                labels: ["100", "500", "2000 entries"];
+                value <=> Prefs.history-limit;
+                changed => { Prefs.save(); }
+            }
+        }
+    }
+}
+
+component DependenciesPage inherits VerticalLayout {
+    spacing: 18px;
+    PageTitle {
+        title: "Dependencies";
+        subtitle: "Nutshell converts many formats itself and uses these free tools for the rest.";
+    }
+    Card {
+        for t[i] in Prefs.tools: Rectangle {
+            min-height: col.preferred-height;
+            col := VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    StatusDot {
+                        ok: t.installed;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    Text {
+                        text: t.name;
+                        color: Theme.text;
+                        font-size: Theme.font-md;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: t.installed ? t.version : "Not installed";
+                        color: t.installed ? Theme.text-3 : Theme.danger;
+                        font-size: Theme.font-sm;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: t.routes + " conversions";
+                        color: Theme.text-3;
+                        font-size: Theme.font-sm;
+                        vertical-alignment: center;
+                    }
+                }
+                Text {
+                    text: t.installed ? t.path : "Needed for " + t.examples;
+                    color: Theme.text-3;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                }
+                if !t.installed && t.command != "": CodeLine { text: t.command; }
+            }
+            if i < Prefs.tools.length - 1: Rectangle {
+                x: 16px;
+                y: parent.height - 1px;
+                width: parent.width - 32px;
+                height: 1px;
+                background: Theme.line;
+            }
+        }
+    }
+    if Prefs.install-all != "": VerticalLayout {
+        spacing: 8px;
+        Text {
+            text: "Install everything that's missing:";
+            color: Theme.text-2;
+            font-size: Theme.font-md;
+        }
+        CodeLine { text: Prefs.install-all; }
+    }
+    HorizontalLayout {
+        alignment: start;
+        Button {
+            text: "Check Again";
+            has-icon: true;
+            icon: @image-url("icons/refresh.svg");
+            enabled: !Prefs.deps-busy;
+            clicked => { Prefs.refresh-dependencies(); }
+        }
+    }
+
+    SectionTitle { text: "FILE MANAGER"; }
+    Card {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 10px;
+                StatusDot {
+                    ok: Prefs.fm-active;
+                    y: (parent.height - self.height) / 2;
+                }
+                Text {
+                    text: Prefs.fm-name;
+                    color: Theme.text;
+                    font-size: Theme.font-md;
+                    font-weight: 600;
+                }
+                Text {
+                    text: Prefs.fm-active ? "Connected" : Prefs.fm-installed-where != "" ? "Installed, not loaded yet" : "Not set up";
+                    color: Prefs.fm-active ? Theme.ok : Theme.text-3;
+                    font-size: Theme.font-sm;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+            }
+            Text {
+                text: Prefs.fm-message;
+                color: Theme.text-2;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+            }
+            if !Prefs.fm-prerequisites && Prefs.fm-prerequisite-hint != "": CodeLine { text: Prefs.fm-prerequisite-hint; }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                if Prefs.fm-installed-where == "": Button {
+                    text: "Set Up";
+                    kind: ButtonKind.primary;
+                    clicked => { Prefs.install-integration(); }
+                }
+                if Prefs.fm-can-restart && !Prefs.fm-active && Prefs.fm-installed-where != "": Button {
+                    text: "Restart Files";
+                    clicked => { Prefs.restart-file-manager(); }
+                }
+            }
+        }
+    }
+}
+
+component HistoryPage inherits VerticalLayout {
+    spacing: 18px;
+    HorizontalLayout {
+        PageTitle {
+            title: "History";
+            subtitle: Prefs.history-total == 0 ? "" : Prefs.history-total + " conversions";
+        }
+        if Prefs.history-total > 0: Button {
+            y: 4px;
+            text: "Clear History";
+            kind: ButtonKind.ghost;
+            has-icon: true;
+            icon: @image-url("icons/trash.svg");
+            clicked => { Prefs.history-clear(); }
+        }
+    }
+    if Prefs.history.length == 0: VerticalLayout {
+        padding-top: 60px;
+        spacing: 8px;
+        alignment: start;
+        HorizontalLayout {
+            alignment: center;
+            Icon {
+                source: @image-url("icons/history.svg");
+                size: 28px;
+            }
+        }
+        Text {
+            text: Prefs.history-enabled ? "No conversions yet" : "History is turned off";
+            color: Theme.text-2;
+            font-size: Theme.font-lg;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: Prefs.history-enabled ? "Files you convert show up here." : "Turn it on under Conversion.";
+            color: Theme.text-3;
+            font-size: Theme.font-md;
+            horizontal-alignment: center;
+        }
+    }
+    if Prefs.history.length > 0: Card {
+        for h[i] in Prefs.history: Rectangle {
+            height: h.ok ? 56px : 64px;
+            background: rta.has-hover ? Theme.hover : transparent;
+            rta := TouchArea {
+                enabled: h.has-output;
+                mouse-cursor: pointer;
+                double-clicked => { Prefs.history-open(h.output); }
+            }
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 10px;
+                spacing: 12px;
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 14px;
+                    background: h.ok ? Theme.ok-soft : h.cancelled ? Theme.panel-2 : Theme.danger-soft;
+                    Icon {
+                        source: h.ok ? @image-url("icons/check.svg") : @image-url("icons/x.svg");
+                        size: 14px;
+                        colorize: h.ok ? Theme.ok : h.cancelled ? Theme.text-3 : Theme.danger;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    horizontal-stretch: 1;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: h.name;
+                            color: Theme.text;
+                            font-size: Theme.font-md;
+                            font-weight: 550;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    Text {
+                        text: h.route + (h.ok ? "" : " · " + h.detail);
+                        color: h.ok || h.cancelled ? Theme.text-3 : Theme.danger;
+                        font-size: Theme.font-sm;
+                        overflow: elide;
+                    }
+                }
+                Text {
+                    text: h.when;
+                    color: Theme.text-3;
+                    font-size: Theme.font-sm;
+                    vertical-alignment: center;
+                }
+                HorizontalLayout {
+                    spacing: 2px;
+                    if h.has-output: IconButton {
+                        y: (parent.height - self.height) / 2;
+                        icon: @image-url("icons/external.svg");
+                        label: "Open";
+                        clicked => { Prefs.history-open(h.output); }
+                    }
+                    if h.has-output: IconButton {
+                        y: (parent.height - self.height) / 2;
+                        icon: @image-url("icons/folder.svg");
+                        label: "Show in folder";
+                        clicked => { Prefs.history-reveal(h.output); }
+                    }
+                    IconButton {
+                        y: (parent.height - self.height) / 2;
+                        icon: @image-url("icons/trash.svg");
+                        label: "Remove from history";
+                        clicked => { Prefs.history-delete(h.id); }
+                    }
+                }
+            }
+            if i < Prefs.history.length - 1: Rectangle {
+                x: 56px;
+                y: parent.height - 1px;
+                width: parent.width - 56px;
+                height: 1px;
+                background: Theme.line;
+            }
+        }
+    }
+    if Prefs.history-has-more: HorizontalLayout {
+        alignment: center;
+        Button {
+            text: "Show More";
+            clicked => { Prefs.history-more(); }
+        }
+    }
+}
+
+component AboutPage inherits VerticalLayout {
+    spacing: 18px;
+    HorizontalLayout {
+        spacing: 16px;
+        alignment: start;
+        Image {
+            source: @image-url("logo.png");
+            width: 64px;
+            height: 64px;
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: "Nutshell";
+                color: Theme.text;
+                font-size: Theme.font-2xl;
+                font-weight: 700;
+            }
+            Text {
+                text: "Version " + Prefs.version + " · " + Prefs.install-method;
+                color: Theme.text-3;
+                font-size: Theme.font-md;
+            }
+        }
+    }
+    Card {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 3px;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: "Updates";
+                        color: Theme.text;
+                        font-size: Theme.font-md;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: Prefs.update-status;
+                        color: Prefs.update-available ? Theme.accent-text : Theme.text-3;
+                        font-size: Theme.font-sm;
+                        wrap: word-wrap;
+                    }
+                }
+                if Prefs.update-busy: Spinner {
+                    y: (parent.height - self.height) / 2;
+                }
+                Button {
+                    y: (parent.height - self.height) / 2;
+                    text: Prefs.update-button;
+                    kind: Prefs.update-available ? ButtonKind.primary : ButtonKind.secondary;
+                    enabled: !Prefs.update-busy;
+                    clicked => {
+                        if (Prefs.update-available) { Prefs.install-update(); } else { Prefs.check-for-updates(); }
+                    }
+                }
+            }
+            if Prefs.update-progress >= 0: ProgressBar { progress: Prefs.update-progress; }
+            if Prefs.update-notes != "": Text {
+                text: Prefs.update-notes;
+                color: Theme.text-2;
+                font-size: Theme.font-sm;
+                wrap: word-wrap;
+            }
+        }
+    }
+    Card {
+        SettingRow {
+            title: "Check for updates automatically";
+            description: "A few times a day. Only the version manifest is downloaded; your files never leave this computer.";
+            last: true;
+            Switch {
+                label: "Check for updates automatically";
+                checked <=> Prefs.check-updates;
+                toggled => { Prefs.save(); }
+            }
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        spacing: 8px;
+        Button {
+            text: "Source Code";
+            has-icon: true;
+            icon: @image-url("icons/external.svg");
+            clicked => { Prefs.open-url(Prefs.repository); }
+        }
+        Button {
+            text: "Report a Problem";
+            has-icon: true;
+            icon: @image-url("icons/external.svg");
+            clicked => { Prefs.open-url(Prefs.repository + "/issues"); }
+        }
+    }
+    Text {
+        text: "MIT licensed. Conversions run locally using LibreOffice, Poppler, FFmpeg and built-in Rust engines.";
+        color: Theme.text-3;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+}
+
+export component SettingsWindow inherits Window {
+    in-out property <string> tab: "general";
+    public function scroll-top() { scroll.content-y = 0; }
+
+    title: "Nutshell Settings";
+    icon: @image-url("logo.png");
+    preferred-width: 920px;
+    preferred-height: 660px;
+    min-width: 720px;
+    min-height: 480px;
+    background: Theme.bg;
+    default-font-size: Theme.font-md;
+
+    HorizontalLayout {
+        // sidebar
+        Rectangle {
+            width: 220px;
+            background: Theme.panel-2.with-alpha(Theme.dark ? 0.5 : 0.7);
+            Rectangle {
+                x: parent.width - 1px;
+                width: 1px;
+                background: Theme.line;
+            }
+            VerticalLayout {
+                padding: 12px;
+                padding-top: 16px;
+                spacing: 2px;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-bottom: 14px;
+                    spacing: 10px;
+                    Image {
+                        source: @image-url("logo.png");
+                        width: 26px;
+                        height: 26px;
+                    }
+                    Text {
+                        text: "Nutshell";
+                        color: Theme.text;
+                        font-size: Theme.font-lg + 1px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+                Button {
+                    text: "Convert Files…";
+                    kind: ButtonKind.primary;
+                    has-icon: true;
+                    icon: @image-url("icons/file-plus.svg");
+                    clicked => { Prefs.convert-files(); }
+                }
+                Rectangle { height: 14px; }
+                NavItem { label: "General"; icon: @image-url("icons/toggle.svg"); active: root.tab == "general"; clicked => { root.tab = "general"; root.scroll-top(); } }
+                NavItem { label: "Shortcut"; icon: @image-url("icons/keyboard.svg"); active: root.tab == "shortcut"; clicked => { root.tab = "shortcut"; root.scroll-top(); } }
+                NavItem { label: "Conversion"; icon: @image-url("icons/sliders.svg"); active: root.tab == "conversion"; clicked => { root.tab = "conversion"; root.scroll-top(); } }
+                NavItem { label: "Dependencies"; icon: @image-url("icons/package.svg"); active: root.tab == "dependencies"; clicked => { root.tab = "dependencies"; root.scroll-top(); } }
+                NavItem { label: "History"; icon: @image-url("icons/history.svg"); active: root.tab == "history"; clicked => { root.tab = "history"; root.scroll-top(); } }
+                NavItem { label: "About"; icon: @image-url("icons/info.svg"); active: root.tab == "about"; clicked => { root.tab = "about"; root.scroll-top(); } }
+                Rectangle { vertical-stretch: 1; }
+                Text {
+                    text: "   Shortcut  " + Prefs.shortcut;
+                    color: Theme.text-3;
+                    font-size: Theme.font-sm;
+                }
+            }
+        }
+        // content
+        scroll := ScrollView {
+            horizontal-stretch: 1;
+            content-width: self.visible-width;
+            VerticalLayout {
+                padding: 32px;
+                padding-top: 28px;
+                alignment: start;
+                HorizontalLayout {
+                    VerticalLayout {
+                        max-width: 720px;
+                        horizontal-stretch: 1;
+                        if root.tab == "general": GeneralPage { }
+                        if root.tab == "shortcut": ShortcutPage { }
+                        if root.tab == "conversion": ConversionPage { }
+                        if root.tab == "dependencies": DependenciesPage { }
+                        if root.tab == "history": HistoryPage { }
+                        if root.tab == "about": AboutPage { }
+                    }
+                }
+            }
+        }
+    }
+}

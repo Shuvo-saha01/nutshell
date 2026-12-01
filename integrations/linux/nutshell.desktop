@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=Nutshell
+GenericName=File Converter
+Comment=Convert files between formats with a keyboard shortcut
+Exec=nutshell --files %F
+TryExec=nutshell
+Icon=io.github.raunaksahahere.Nutshell
+Terminal=false
+Categories=Utility;FileTools;
+Keywords=convert;converter;pdf;docx;png;jpg;webp;xlsx;csv;mp4;mp3;format;
+StartupNotify=true
+StartupWMClass=io.github.raunaksahahere.Nutshell
+X-GNOME-SingleWindow=true
+X-GNOME-UsesNotifications=true
+MimeType=application/pdf;application/msword;application/rtf;text/rtf;application/vnd.oasis.opendocument.text;application/vnd.openxmlformats-officedocument.wordprocessingml.document;text/plain;text/html;text/markdown;text/x-markdown;application/vnd.ms-excel;application/vnd.oasis.opendocument.spreadsheet;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;text/csv;text/comma-separated-values;text/tab-separated-values;application/vnd.ms-powerpoint;application/vnd.oasis.opendocument.presentation;application/vnd.openxmlformats-officedocument.presentationml.presentation;image/png;image/jpeg;image/webp;image/bmp;image/x-bmp;image/x-ms-bmp;image/tiff;image/gif;image/vnd.microsoft.icon;image/x-icon;image/svg+xml;video/mp4;video/x-m4v;video/webm;video/x-matroska;video/quicktime;video/x-msvideo;audio/mpeg;audio/wav;audio/x-wav;audio/flac;audio/x-flac;audio/ogg;audio/x-vorbis+ogg;audio/opus;audio/x-opus+ogg;audio/mp4;audio/x-m4a;audio/aac;
+Actions=settings;
+
+[Desktop Action settings]
+Name=Settings
+Exec=nutshell --settings

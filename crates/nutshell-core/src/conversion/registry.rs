@@ -62,6 +62,15 @@ impl Tool {
             Tool::Ffmpeg => &["ffmpeg"],
         }
     }
+
+    /// winget package id (Windows).
+    pub fn winget_id(self) -> &'static str {
+        match self {
+            Tool::LibreOffice => "TheDocumentFoundation.LibreOffice",
+            Tool::Poppler => "oschwartz10612.Poppler",
+            Tool::Ffmpeg => "Gyan.FFmpeg",
+        }
+    }
 }
 
 /// How a conversion is carried out.

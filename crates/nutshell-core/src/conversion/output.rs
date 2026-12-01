@@ -4,7 +4,8 @@
 //! * the source file is never overwritten;
 //! * an existing file is never overwritten unless the caller explicitly chose
 //!   [`Collision::Overwrite`];
-//! * a final path is *reserved* with `O_CREAT|O_EXCL` before the converted file
+//! * a final path is *reserved* with `O_CREAT|O_EXCL` (`CREATE_NEW` on
+//!   Windows) before the converted file
 //!   is moved into place, so two concurrent conversions can't pick the same name;
 //! * output appears atomically (rename), never half-written.
 
@@ -102,12 +103,20 @@ pub fn reserve_dir(dir: &Path, name: &str) -> Result<PathBuf, ConvertError> {
     Err(ConvertError::Io("could not find a free folder name".into()))
 }
 
+/// OS error code for "rename across file systems/volumes".
+#[cfg(unix)]
+const CROSS_DEVICE: i32 = libc::EXDEV;
+/// ERROR_NOT_SAME_DEVICE: `MoveFileExW` without `MOVEFILE_COPY_ALLOWED`
+/// (what `fs::rename` uses) can't move between volumes.
+#[cfg(windows)]
+const CROSS_DEVICE: i32 = 17;
+
 /// Move `src` to `dst`, falling back to copy + rename when they are on
 /// different file systems.
 pub fn move_file(src: &Path, dst: &Path) -> Result<(), ConvertError> {
     match fs::rename(src, dst) {
         Ok(()) => Ok(()),
-        Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
+        Err(e) if e.raw_os_error() == Some(CROSS_DEVICE) => {
             let parent = dst.parent().unwrap_or(Path::new("."));
             let tmp = parent.join(format!(
                 ".{}.nutshell-partial",
@@ -231,6 +240,7 @@ mod tests {
         assert_eq!(p.file_name().unwrap().to_str().unwrap(), "Отчёт 2024 — final.pdf");
     }
 
+    #[cfg(unix)]
     #[test]
     fn unwritable_dir_reports_clearly() {
         if unsafe { libc::geteuid() } == 0 {

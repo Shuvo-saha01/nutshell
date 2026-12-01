@@ -10,7 +10,7 @@ pub fn entry_path() -> PathBuf {
 /// `try_exec` makes the session skip the entry if Nutshell is uninstalled.
 pub fn desktop_entry(command: &str, try_exec: &str) -> String {
     format!(
-        "[Desktop Entry]\nType=Application\nName=Nutshell\nComment=Keeps the Nutshell conversion shortcut ready\nExec={command}\nTryExec={try_exec}\nIcon=nutshell\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\nX-GNOME-Autostart-Delay=2\n"
+        "[Desktop Entry]\nType=Application\nName=Nutshell\nComment=Keeps the Nutshell conversion shortcut ready\nExec={command}\nTryExec={try_exec}\nIcon=io.github.raunaksahahere.Nutshell\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\nX-GNOME-Autostart-Delay=2\n"
     )
 }
 

@@ -1,4 +1,5 @@
-//! Persistent user settings (~/.config/nutshell/settings.json).
+//! Persistent user settings (~/.config/nutshell/settings.json;
+//! %APPDATA%\Nutshell\settings.json on Windows).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -101,7 +102,7 @@ impl Settings {
 }
 
 pub fn config_dir() -> PathBuf {
-    dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("nutshell")
+    dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join(crate::branding::DATA_DIR_NAME)
 }
 
 pub fn default_path() -> PathBuf {
@@ -140,9 +141,7 @@ mod tests {
     fn roundtrip_and_persistence() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("nested/settings.json");
-        let mut s = Settings::default();
-        s.shortcut = "Ctrl+Alt+K".into();
-        s.theme = Theme::Dark;
+        let mut s = Settings { shortcut: "Ctrl+Alt+K".into(), theme: Theme::Dark, ..Default::default() };
         s.record_format("pdf", "png");
         save_to(&p, &s).unwrap();
         assert_eq!(load_from(&p), s);

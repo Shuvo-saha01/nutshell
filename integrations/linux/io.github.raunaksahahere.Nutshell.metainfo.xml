@@ -5,13 +5,41 @@
   <project_license>MIT</project_license>
   <name>Nutshell</name>
   <summary>Convert files with a keyboard shortcut</summary>
+  <developer id="io.github.raunaksahahere">
+    <name>Nutshell contributors</name>
+  </developer>
   <description>
-    <p>Select a file in GNOME Files, press your shortcut, and choose a format. Nutshell converts documents, images, spreadsheets, presentations, audio and video locally — files never leave your computer.</p>
+    <p>Select files in GNOME Files, press your shortcut, and choose a format. Nutshell converts documents, images, spreadsheets, presentations, audio and video locally — files never leave your computer.</p>
+    <ul>
+      <li>Documents: DOCX, DOC, ODT, RTF, PDF, HTML, Markdown, TXT, EPUB</li>
+      <li>Images: PNG, JPG, WebP, BMP, TIFF, GIF, ICO, SVG</li>
+      <li>Spreadsheets: XLSX, XLS, ODS, CSV</li>
+      <li>Presentations: PPTX, PPT, ODP</li>
+      <li>Audio and video: MP4, WebM, MKV, MOV, AVI, MP3, WAV, FLAC, OGG, Opus, M4A</li>
+    </ul>
+    <p>Office formats use LibreOffice, PDF rendering uses Poppler and audio/video uses FFmpeg; images, SVG, spreadsheets and Markdown are converted by Nutshell itself.</p>
   </description>
-  <launchable type="desktop-id">Nutshell.desktop</launchable>
+  <launchable type="desktop-id">io.github.raunaksahahere.Nutshell.desktop</launchable>
+  <provides>
+    <binary>nutshell</binary>
+  </provides>
   <url type="homepage">https://github.com/raunaksahahere/nutshell</url>
+  <url type="bugtracker">https://github.com/raunaksahahere/nutshell/issues</url>
+  <categories>
+    <category>Utility</category>
+  </categories>
+  <keywords>
+    <keyword>convert</keyword>
+    <keyword>converter</keyword>
+    <keyword>pdf</keyword>
+    <keyword>image</keyword>
+  </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="1.0.0" date="2026-12-01"/>
+    <release version="1.0.0" date="2026-12-01">
+      <description>
+        <p>First release of the native (Rust + Slint) Nutshell.</p>
+      </description>
+    </release>
   </releases>
 </component>

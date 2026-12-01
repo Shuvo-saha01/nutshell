@@ -168,8 +168,8 @@ impl Accel {
         s
     }
 
-    /// Format understood by tauri-plugin-global-shortcut (X11 backend).
-    pub fn to_tauri(&self) -> String {
+    /// Format understood by the `global-hotkey` crate (in-process backend).
+    pub fn to_hotkey(&self) -> String {
         let mut parts = vec![];
         if self.ctrl {
             parts.push("Control".to_string());
@@ -311,9 +311,9 @@ mod tests {
 
     #[test]
     fn tauri_format() {
-        assert_eq!(Accel::parse("Ctrl+Shift+K").unwrap().to_tauri(), "Control+Shift+KeyK");
-        assert_eq!(Accel::parse("Alt+3").unwrap().to_tauri(), "Alt+Digit3");
-        assert_eq!(Accel::parse("Super+Space").unwrap().to_tauri(), "Super+Space");
+        assert_eq!(Accel::parse("Ctrl+Shift+K").unwrap().to_hotkey(), "Control+Shift+KeyK");
+        assert_eq!(Accel::parse("Alt+3").unwrap().to_hotkey(), "Alt+Digit3");
+        assert_eq!(Accel::parse("Super+Space").unwrap().to_hotkey(), "Super+Space");
     }
 
     #[test]

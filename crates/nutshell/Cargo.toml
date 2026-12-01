@@ -1,9 +1,44 @@
 [package]
 name = "nutshell"
+description = "Convert the files selected in your file manager with one shortcut"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+build = "build.rs"
+
+[lib]
+name = "nutshell_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "nutshell"
+path = "src/main.rs"
 
 [dependencies]
 nutshell-core = { path = "../nutshell-core" }
 nutshell-platform = { path = "../nutshell-platform" }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility", "system-tray", "unstable-winit-030"] }
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+once_cell.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "pollster"] }
+global-hotkey = "0.10"
+dirs.workspace = true
+which.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[build-dependencies]
+slint-build = "1.19"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }

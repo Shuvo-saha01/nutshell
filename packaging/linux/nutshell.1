@@ -1,0 +1,82 @@
+.TH NUTSHELL 1 "December 2026" "Nutshell @VERSION@" "User Commands"
+.SH NAME
+nutshell \- convert files between formats with a keyboard shortcut
+.SH SYNOPSIS
+.B nutshell
+.RI [ OPTION ]
+.br
+.B nutshell
+.RB [ \-\-files ]
+.IR FILE ...
+.br
+.B nutshell \-\-settings
+.RI [ \-\-tab=TAB ]
+.SH DESCRIPTION
+.B Nutshell
+is a desktop file converter. Select files in GNOME Files (Nautilus), press
+the Nutshell shortcut (Super+Shift+C by default) and pick a target format.
+Documents, images, spreadsheets, presentations, audio and video are converted
+locally; files are never uploaded anywhere.
+.PP
+Office formats are converted with LibreOffice, PDF pages are rendered with
+Poppler and audio/video is transcoded with FFmpeg. Images, SVG, spreadsheets
+(CSV/XLSX) and Markdown are handled by Nutshell itself.
+.PP
+Only one Nutshell process runs per session: starting it again forwards the
+request to the running instance. Without options, Nutshell opens its settings
+window on first launch.
+.SH OPTIONS
+.TP
+.B \-\-invoke
+Entry point for the global shortcut: convert the files currently selected in
+the focused file-manager window (or open a file picker if nothing is selected).
+Bind this command to a key in desktops where Nutshell cannot register its
+shortcut itself.
+.TP
+.RB [ \-\-files ] " \fIFILE\fR..."
+Open the conversion window for the given files.
+.TP
+.BR \-\-settings " [" \-\-tab=\fITAB\fR ]
+Open the settings window. \fITAB\fR is one of
+.BR general ", " shortcut ", " conversion ", " dependencies ", " history ", " about .
+.TP
+.B \-\-background
+Start hidden (used by the start-on-login entry) so the shortcut responds
+instantly.
+.TP
+.B \-\-reset
+Delete this user's Nutshell settings, conversion history and caches, and
+remove the start-on-login entry and the desktop keyboard shortcut. Converted
+files are not touched. Run this before uninstalling to leave nothing behind.
+.TP
+.B \-\-version
+Print the version and exit.
+.TP
+.B \-\-help
+Print a short usage summary and exit.
+.SH FILES
+.TP
+.I ~/.config/nutshell/settings.json
+User settings.
+.TP
+.I ~/.local/share/nutshell/history.db
+Conversion history (SQLite).
+.TP
+.I ~/.cache/nutshell/
+Temporary conversion work directories and downloaded updates.
+.TP
+.I ~/.config/autostart/nutshell.desktop
+Start-on-login entry (only when enabled).
+.TP
+.I /usr/share/nautilus-python/extensions/nutshell.py
+GNOME Files integration (needs the \fBpython3-nautilus\fR package).
+.SH ENVIRONMENT
+.TP
+.B NUTSHELL_UPDATE_URL
+Override the update manifest URL (testing and staging only).
+.SH SEE ALSO
+.BR soffice (1),
+.BR pdftoppm (1),
+.BR ffmpeg (1)
+.PP
+https://github.com/raunaksahahere/nutshell

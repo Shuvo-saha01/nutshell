@@ -1,9 +1,30 @@
 #!/bin/sh
-# Nutshell post-install. Desktop/icon/MIME caches are refreshed by dpkg
-# triggers; nothing system-wide is configured here.
+# Nutshell post-install.
+# Refreshes the system icon, desktop-entry and MIME caches when the tools that
+# maintain them are installed. Nothing else: no system configuration is
+# changed and no user files are touched. (Per-user setup — the keyboard
+# shortcut, start-on-login — happens when the user first opens Nutshell.)
 set -e
-if [ "$1" = "configure" ]; then
-    echo "Nutshell installed. Launch it from your applications menu to set your keyboard shortcut."
-    echo "If GNOME Files is open, restart it (nautilus -q) to enable the Files integration."
-fi
+
+refresh_caches() {
+    if [ -f /usr/share/icons/hicolor/index.theme ] && command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+    fi
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database -q /usr/share/applications || true
+    fi
+    if [ -d /usr/share/mime/packages ] && command -v update-mime-database >/dev/null 2>&1; then
+        update-mime-database /usr/share/mime || true
+    fi
+}
+
+case "$1" in
+    configure)
+        refresh_caches
+        echo "Nutshell installed. Open it from your applications menu to set your keyboard shortcut."
+        echo "If GNOME Files is running, restart it (nautilus -q) to enable the Files integration."
+        ;;
+    abort-upgrade|abort-remove|abort-deconfigure)
+        ;;
+esac
 exit 0

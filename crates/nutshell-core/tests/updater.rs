@@ -90,7 +90,8 @@ fn newer_version_is_reported_and_verified_download_succeeds() {
     let seen = std::sync::Mutex::new(0u64);
     let path = updater::download_verified(&art, &info.latest, dir.path(), &pk, |d, _| *seen.lock().unwrap() = d).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), deb);
-    assert!(path.file_name().unwrap().to_string_lossy().starts_with("nutshell_99.0.0_"));
+    assert_eq!(path.file_name().unwrap().to_string_lossy(), updater::package_file_name("99.0.0"));
+    assert!(updater::package_file_name("99.0.0").starts_with(if cfg!(windows) { "Nutshell-99.0.0-" } else { "nutshell_99.0.0_" }));
     assert_eq!(*seen.lock().unwrap(), deb.len() as u64);
 }
 

@@ -8,6 +8,8 @@
 //!   SHA-256 *and* minisign signature against the key compiled into the app,
 //!   then hand it to the system installer (GNOME Software, or
 //!   `pkexec apt-get install`, which asks for the user's password).
+//! * **Windows installer** — same verification of the new setup .exe, which
+//!   is then launched like any installer (the user sees its UI).
 //! * **Development builds** — we point to the releases page.
 //!
 //! The manifest (`latest.json`) is produced by `scripts/release.sh`.
@@ -29,7 +31,7 @@ pub fn platform_key() -> String {
     let arch = std::env::consts::ARCH;
     match std::env::consts::OS {
         "linux" => format!("linux-{arch}-deb"),
-        "windows" => format!("windows-{arch}-msi"),
+        "windows" => format!("windows-{arch}-nsis"),
         "macos" => format!("darwin-{arch}-dmg"),
         os => format!("{os}-{arch}"),
     }
@@ -63,14 +65,41 @@ pub enum InstallMethod {
     Apt,
     /// Installed from a downloaded .deb.
     Deb,
+    /// Installed by the Windows setup program.
+    Installer,
     /// Running from a build directory.
     Dev,
 }
 
+/// Installed by our setup program: it registers an uninstall entry whose
+/// InstallLocation is the folder this executable runs from.
+#[cfg(windows)]
+pub fn install_method() -> InstallMethod {
+    let Some(exe_dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) else {
+        return InstallMethod::Dev;
+    };
+    let installed_here = [windows_registry::CURRENT_USER, windows_registry::LOCAL_MACHINE].iter().any(|hive| {
+        hive.open(branding::WINDOWS_UNINSTALL_KEY)
+            .and_then(|k| k.get_string("InstallLocation"))
+            .map(|loc| {
+                let loc = Path::new(loc.trim_end_matches('\\'));
+                // Paths compare case-sensitively; Windows paths aren't.
+                loc.as_os_str().eq_ignore_ascii_case(exe_dir.as_os_str())
+                    || crate::conversion::output::same_file(loc, &exe_dir)
+            })
+            .unwrap_or(false)
+    });
+    if installed_here {
+        InstallMethod::Installer
+    } else {
+        InstallMethod::Dev
+    }
+}
+
+#[cfg(not(windows))]
 pub fn install_method() -> InstallMethod {
     let sources = ["/etc/apt/sources.list.d/nutshell.list", "/etc/apt/sources.list.d/nutshell.sources"];
-    let from_deb = Path::new("/var/lib/dpkg/info/nutshell.list").exists()
-        && std::env::current_exe().map(|e| e.starts_with("/usr")).unwrap_or(false);
+    let from_deb = std::env::current_exe().map(|e| e.starts_with("/usr")).unwrap_or(false) && deb_installed();
     if from_deb && sources.iter().any(|s| Path::new(s).exists()) {
         InstallMethod::Apt
     } else if from_deb {
@@ -78,6 +107,18 @@ pub fn install_method() -> InstallMethod {
     } else {
         InstallMethod::Dev
     }
+}
+
+/// Whether the nutshell package is installed, asked through dpkg's public
+/// interface (dpkg's database layout is private; lintian flags direct reads).
+#[cfg(not(windows))]
+fn deb_installed() -> bool {
+    std::process::Command::new("dpkg-query")
+        .args(["-W", "-f=${db:Status-Status}", branding::DEB_PACKAGE])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map(|o| o.status.success() && o.stdout == b"installed")
+        .unwrap_or(false)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -183,7 +224,7 @@ pub fn verify(data: &[u8], artifact: &Artifact, public_key: &str) -> Result<(), 
 }
 
 pub fn updates_dir() -> PathBuf {
-    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("nutshell").join("updates")
+    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join(branding::DATA_DIR_NAME).join("updates")
 }
 
 /// Download + verify. Only a verified file is ever written under its final name.
@@ -213,12 +254,22 @@ pub fn download_verified(
     }
     verify(&data, artifact, public_key)?;
     std::fs::create_dir_all(dir).map_err(|e| UpdateError::Io(e.to_string()))?;
-    let safe_version: String = version.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+')).collect();
-    let path = dir.join(format!("{}_{safe_version}_{}.deb", branding::DEB_PACKAGE, deb_arch()));
-    let tmp = path.with_extension("deb.part");
+    let path = dir.join(package_file_name(version));
+    let mut tmp = path.clone().into_os_string();
+    tmp.push(".part");
     std::fs::write(&tmp, &data).map_err(|e| UpdateError::Io(e.to_string()))?;
     std::fs::rename(&tmp, &path).map_err(|e| UpdateError::Io(e.to_string()))?;
     Ok(path)
+}
+
+/// File name a downloaded update is saved under (`version` is sanitised).
+pub fn package_file_name(version: &str) -> String {
+    let safe_version: String = version.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+')).collect();
+    if cfg!(windows) {
+        format!("{}-{safe_version}-x64-setup.exe", branding::PRODUCT_NAME)
+    } else {
+        format!("{}_{safe_version}_{}.deb", branding::DEB_PACKAGE, deb_arch())
+    }
 }
 
 pub fn deb_arch() -> &'static str {
@@ -258,5 +309,16 @@ mod tests {
     #[test]
     fn platform_key_shape() {
         assert!(platform_key().starts_with("linux-") || !cfg!(target_os = "linux"));
+        assert!(platform_key().ends_with("-nsis") || !cfg!(windows));
+    }
+
+    #[test]
+    fn package_file_names() {
+        let name = package_file_name("2.0.1/../x");
+        if cfg!(windows) {
+            assert_eq!(name, "Nutshell-2.0.1..x-x64-setup.exe");
+        } else {
+            assert!(name.starts_with("nutshell_2.0.1..x_") && name.ends_with(".deb"), "{name}");
+        }
     }
 }

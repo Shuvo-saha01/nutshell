@@ -262,7 +262,7 @@ fn place_all(
 
 /// Root directory for job scratch space.
 pub fn scratch_root() -> PathBuf {
-    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("nutshell").join("jobs")
+    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join(crate::branding::DATA_DIR_NAME).join("jobs")
 }
 
 /// Remove scratch directories left behind by a crash. Only touches our own
@@ -395,7 +395,7 @@ pub fn conflicts(req: &Request) -> Vec<PathBuf> {
 }
 
 /// Output options offered for a given input format.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetInfo {
     pub id: &'static str,

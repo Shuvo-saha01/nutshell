@@ -1,11 +1,11 @@
-node_modules/
-dist/
-src-tauri/target/
-src-tauri/gen/
+/target/
+/tools/release-sign/target/
 release/
 *.log
 .DS_Store
 .env
+# Release signing secrets must never be committed (see docs/releasing.md).
 *.key
+*.password
+secring.*
 !*.pub.key
-/target/

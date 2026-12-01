@@ -29,13 +29,12 @@ pub trait SelectionProvider {
 }
 
 pub fn providers() -> Vec<Box<dyn SelectionProvider>> {
-    #[allow(unused_mut)]
-    let mut v: Vec<Box<dyn SelectionProvider>> = vec![];
     #[cfg(target_os = "linux")]
-    v.push(Box::new(crate::linux::nautilus::Nautilus::default()));
+    return vec![Box::new(crate::linux::nautilus::Nautilus::default())];
     #[cfg(windows)]
-    v.push(Box::new(crate::windows::Explorer));
-    v
+    return vec![Box::new(crate::windows::Explorer)];
+    #[cfg(not(any(target_os = "linux", windows)))]
+    vec![]
 }
 
 /// The best current selection: a focused file manager wins; otherwise the

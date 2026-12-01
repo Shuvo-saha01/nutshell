@@ -25,7 +25,10 @@ pub mod windows;
 
 pub use env::{environment, launcher_command, launcher_path, Environment};
 
-/// Per-user configuration directory (shared with nutshell-core's settings).
+/// Per-user configuration directory (shared with nutshell-core's settings,
+/// so the folder name matches `nutshell_core::branding::DATA_DIR_NAME`):
+/// `~/.config/nutshell`, or `%APPDATA%\Nutshell` on Windows.
 pub fn config_dir() -> std::path::PathBuf {
-    dirs::config_dir().unwrap_or_else(|| std::path::PathBuf::from(".")).join("nutshell")
+    let name = if cfg!(windows) { "Nutshell" } else { "nutshell" };
+    dirs::config_dir().unwrap_or_else(|| std::path::PathBuf::from(".")).join(name)
 }
