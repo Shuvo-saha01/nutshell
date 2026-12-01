@@ -59,6 +59,7 @@ once_cell = "1"
 [dev-dependencies]
 tokio = { version = "1", features = ["full"] }
 pretty_assertions = "1"
+minisign = "0.7"
 
 [profile.release]
 codegen-units = 1

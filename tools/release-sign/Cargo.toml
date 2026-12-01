@@ -1,0 +1,11 @@
+[package]
+name = "release-sign"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Signs Nutshell release artifacts with minisign (Ed25519)"
+
+[dependencies]
+minisign = "0.7"
+
+[workspace]
