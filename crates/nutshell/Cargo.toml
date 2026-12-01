@@ -1,0 +1,9 @@
+[package]
+name = "nutshell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nutshell-core = { path = "../nutshell-core" }
+nutshell-platform = { path = "../nutshell-platform" }

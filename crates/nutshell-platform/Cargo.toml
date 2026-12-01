@@ -1,0 +1,30 @@
+[package]
+name = "nutshell-platform"
+description = "Desktop integration for Nutshell: shortcuts, file-manager selection, autostart, notifications, single instance"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+log.workspace = true
+once_cell.workspace = true
+dirs.workspace = true
+which.workspace = true
+interprocess = "2"
+notify-rust = "4"
+dark-light = "2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gio = "0.20"
+glib = "0.20"
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant"] }
+windows-registry = "0.2"
+
+[dev-dependencies]
+tempfile.workspace = true

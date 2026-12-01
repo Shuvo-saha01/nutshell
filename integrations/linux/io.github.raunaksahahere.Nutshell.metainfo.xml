@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.raunaksahahere.Nutshell</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Nutshell</name>
+  <summary>Convert files with a keyboard shortcut</summary>
+  <description>
+    <p>Select a file in GNOME Files, press your shortcut, and choose a format. Nutshell converts documents, images, spreadsheets, presentations, audio and video locally — files never leave your computer.</p>
+  </description>
+  <launchable type="desktop-id">Nutshell.desktop</launchable>
+  <url type="homepage">https://github.com/raunaksahahere/nutshell</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.0.0" date="2026-12-01"/>
+  </releases>
+</component>

@@ -1,0 +1,41 @@
+[package]
+name = "nutshell-core"
+description = "Platform-independent conversion engine, history, settings and updater for Nutshell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+log.workspace = true
+once_cell.workspace = true
+dirs.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+which.workspace = true
+infer = "0.19"
+rusqlite = { version = "0.37", features = ["bundled"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "tiff", "gif", "ico", "webp"] }
+webp = "0.3"
+resvg = "0.45"
+lopdf = "0.38"
+flate2 = "1"
+calamine = { version = "0.30", features = ["dates"] }
+rust_xlsxwriter = "0.90"
+csv = "1"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+semver = "1"
+sha2 = "0.10"
+hex = "0.4"
+minisign-verify = "0.2"
+ureq = { version = "3", features = ["json"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+libc = "0.2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }
+minisign = "0.7"

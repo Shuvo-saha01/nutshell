@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2A2622"/>
+      <stop offset="1" stop-color="#171412"/>
+    </linearGradient>
+    <linearGradient id="shell" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F7B955"/>
+      <stop offset="1" stop-color="#E08A1E"/>
+    </linearGradient>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#bg)"/>
+  <rect x="64.5" y="64.5" width="895" height="895" rx="207.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="2"/>
+  <!-- upper half of the shell -->
+  <path d="M272 486 C272 340 380 248 512 248 C644 248 752 340 752 486 Z" fill="url(#shell)"/>
+  <!-- lower half, offset: the file "shifting" into a new form -->
+  <path d="M296 552 L728 552 C728 690 632 784 512 784 C392 784 296 690 296 552 Z" fill="#F3EEE7"/>
+  <!-- seam ridges -->
+  <path d="M512 272 C470 330 470 430 512 486" fill="none" stroke="#9A5B10" stroke-opacity="0.35" stroke-width="18" stroke-linecap="round"/>
+  <!-- conversion arrow on the lower half -->
+  <path d="M420 640 L604 640 M560 596 L604 640 L560 684" fill="none" stroke="#2A2622" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Nutshell post-removal. Per-user data (settings, history, the GNOME
+# shortcut entry, the autostart entry) lives in each user's home directory
+# and is not touched by the package manager. Run `nutshell --reset` before
+# uninstalling to remove it, or see the README.
+set -e
+exit 0

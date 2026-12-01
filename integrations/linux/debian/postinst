@@ -1,0 +1,9 @@
+#!/bin/sh
+# Nutshell post-install. Desktop/icon/MIME caches are refreshed by dpkg
+# triggers; nothing system-wide is configured here.
+set -e
+if [ "$1" = "configure" ]; then
+    echo "Nutshell installed. Launch it from your applications menu to set your keyboard shortcut."
+    echo "If GNOME Files is open, restart it (nautilus -q) to enable the Files integration."
+fi
+exit 0
