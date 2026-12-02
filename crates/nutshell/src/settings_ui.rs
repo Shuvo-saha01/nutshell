@@ -16,11 +16,13 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::app::{on_ui, with_app, App};
 use crate::util::{file_name, relative_time, tildify};
-use crate::{CategoryRow, ConflictRow, HistoryRow, Prefs, SettingsWindow, Theme, ToolRow};
+use crate::palette::{self, Banner, Family};
+use crate::{ConflictRow, HistoryRow, Prefs, SettingsWindow, Theme, ToolRow};
 
 const HISTORY_PAGE: u32 = 50;
-/// Conversions shown under "Recent activity" on the Overview page.
-const RECENT: u32 = 5;
+/// Recent conversions suggested on the home view, and search hits shown there.
+const RECENT: u32 = 4;
+const FOUND: u32 = 6;
 const UPDATE_INTERVAL: Duration = Duration::from_secs(6 * 3600);
 
 #[derive(Default)]
@@ -36,6 +38,10 @@ pub struct UpdateState {
     history_shown: u32,
     /// Text typed into the History search box.
     history_query: String,
+    /// Text typed into the home view's search field.
+    palette_query: String,
+    /// Conversion engines installed / known, for the home view.
+    tools: (usize, usize),
 }
 
 fn s(v: impl Into<SharedString>) -> SharedString {
@@ -67,8 +73,13 @@ pub fn show(app: &Rc<App>, tab: &str, token: &str) {
         let mut up = app.updates.borrow_mut();
         up.history_shown = HISTORY_PAGE;
         up.history_query.clear();
+        up.palette_query.clear();
     }
-    with_win(app, |w| w.global::<Prefs>().set_history_query(s("")));
+    with_win(app, |w| {
+        let p = w.global::<Prefs>();
+        p.set_history_query(s(""));
+        p.set_palette_query(s(""));
+    });
     refresh_history(app);
     refresh_about(app);
     check_installed(app);
@@ -180,6 +191,13 @@ fn wire(app: &Rc<App>, w: &SettingsWindow) {
             refresh_history(app);
         })
     });
+    p.on_palette_search(|query| {
+        later(move |app| {
+            app.updates.borrow_mut().palette_query = query.trim().to_string();
+            refresh_palette(app);
+        })
+    });
+    p.on_palette_run(|action, arg| later(move |app| palette_run(app, &action, &arg)));
     p.on_history_more(|| {
         later(|app| {
             app.updates.borrow_mut().history_shown += HISTORY_PAGE;
@@ -251,7 +269,6 @@ fn load_prefs(app: &Rc<App>) {
         p.set_version(s(updater::CURRENT_VERSION));
         p.set_repository(s(branding::REPOSITORY));
         p.set_author_url(s(branding::AUTHOR_URL));
-        p.set_categories(ModelRc::new(VecModel::from(format_categories())));
     });
 }
 
@@ -303,6 +320,7 @@ fn save(app: &Rc<App>) {
     if prev.check_updates != next.check_updates && next.check_updates {
         check_updates(app, false);
     }
+    refresh_palette(app);
 }
 
 fn choose_output_folder(app: &Rc<App>) {
@@ -324,6 +342,7 @@ fn choose_output_folder(app: &Rc<App>) {
                 crate::app::save_settings(app, &snapshot);
             }
             load_prefs(app);
+            refresh_palette(app);
         });
     });
 }
@@ -372,6 +391,8 @@ pub fn refresh_shortcut(app: &Rc<App>) {
     if let Some(t) = app.tray.borrow().as_ref() {
         t.set_shortcut(s(shortcut));
     }
+    drop(st);
+    refresh_palette(app);
 }
 
 // ---------------------------------------------------------------------------
@@ -435,6 +456,7 @@ pub fn refresh_dependencies(app: &Rc<App>) {
                 let p = w.global::<Prefs>();
                 p.set_deps_busy(false);
                 p.set_tools_ready(tools.iter().filter(|t| t.installed).count() as i32);
+                app.updates.borrow_mut().tools = (tools.iter().filter(|t| t.installed).count(), tools.len());
                 p.set_tools(ModelRc::new(VecModel::from(rows)));
                 p.set_install_all(s(install_all));
                 p.set_package_manager(s(format!("{pm:?}")));
@@ -452,6 +474,7 @@ pub fn refresh_dependencies(app: &Rc<App>) {
                 p.set_fm_can_restart(cfg!(target_os = "linux") && integration.running);
                 p.set_fm_message(s(fm_message));
             });
+            refresh_palette(app);
         });
     });
 }
@@ -467,21 +490,19 @@ pub fn refresh_history(app: &Rc<App>) {
         let up = app.updates.borrow();
         (up.history_shown.max(HISTORY_PAGE), up.history_query.clone())
     };
-    let (entries, matches, total, recent) = {
+    let (entries, matches, total) = {
         let guard = app.history.lock().unwrap();
         match guard.as_ref() {
             Some(h) => (
                 h.search(&query, shown, 0).unwrap_or_default(),
                 h.count_matching(&query).unwrap_or(0),
                 h.count().unwrap_or(0),
-                h.list(RECENT, 0).unwrap_or_default(),
             ),
-            None => (vec![], 0, 0, vec![]),
+            None => (vec![], 0, 0),
         }
     };
     let now = chrono::Local::now();
     let rows: Vec<HistoryRow> = entries.iter().map(|e| history_row(e, now)).collect();
-    let recent: Vec<HistoryRow> = recent.iter().map(|e| history_row(e, now)).collect();
     let more = (rows.len() as u32) < matches;
     with_win(app, |w| {
         let p = w.global::<Prefs>();
@@ -489,8 +510,8 @@ pub fn refresh_history(app: &Rc<App>) {
         p.set_history_total(total as i32);
         p.set_history_matches(matches as i32);
         p.set_history_has_more(more);
-        p.set_recent(ModelRc::new(VecModel::from(recent)));
     });
+    refresh_palette(app);
 }
 
 fn history_row(e: &nutshell_core::history::Entry, now: chrono::DateTime<chrono::Local>) -> HistoryRow {
@@ -522,13 +543,13 @@ fn history_row(e: &nutshell_core::history::Entry, now: chrono::DateTime<chrono::
     }
 }
 
-/// Format families for the Overview page, counted from the format registry.
+/// Format families for the home view, counted from the format registry.
 /// Media is split into audio and video by MIME type.
-pub fn format_categories() -> Vec<CategoryRow> {
+pub fn format_families() -> Vec<Family> {
     use nutshell_core::conversion::registry::ROUTES;
     use nutshell_core::formats::{Category, Format, FORMATS};
     type InGroup = fn(&Format) -> bool;
-    let groups: [(&str, &str, InGroup); 6] = [
+    let groups: [(&'static str, &'static str, InGroup); 6] = [
         ("Documents", "document", |f| f.category == Category::Document),
         ("Images", "image", |f| f.category == Category::Image),
         ("Spreadsheets", "sheet", |f| f.category == Category::Spreadsheet),
@@ -538,18 +559,93 @@ pub fn format_categories() -> Vec<CategoryRow> {
     ];
     groups
         .iter()
-        .map(|(name, icon, in_group)| {
+        .map(|&(name, icon, in_group)| {
             let formats: Vec<_> = FORMATS.iter().filter(|f| in_group(f)).collect();
-            let routes = ROUTES.iter().filter(|r| formats.iter().any(|f| f.id == r.from)).count();
-            CategoryRow {
-                name: s(*name),
-                icon: s(*icon),
-                formats: formats.len() as i32,
-                routes: routes as i32,
-                examples: s(formats.iter().take(4).map(|f| f.label).collect::<Vec<_>>().join(" · ")),
+            Family {
+                name,
+                icon,
+                routes: ROUTES.iter().filter(|r| formats.iter().any(|f| f.id == r.from)).count(),
+                examples: formats.iter().take(5).map(|f| f.label).collect::<Vec<_>>().join(" · "),
             }
         })
         .collect()
+}
+
+/// Rebuild the home view's list from the current state and query.
+pub fn refresh_palette(app: &Rc<App>) {
+    if app.settings_win.borrow().is_none() {
+        return;
+    }
+    let query = app.updates.borrow().palette_query.clone();
+    let (recent, found, total) = {
+        let guard = app.history.lock().unwrap();
+        match guard.as_ref() {
+            Some(h) => (
+                h.list(RECENT, 0).unwrap_or_default(),
+                if query.is_empty() { vec![] } else { h.search(&query, FOUND, 0).unwrap_or_default() },
+                h.count().unwrap_or(0),
+            ),
+            None => (vec![], vec![], 0),
+        }
+    };
+    let now = chrono::Local::now();
+    let recent: Vec<HistoryRow> = recent.iter().map(|e| history_row(e, now)).collect();
+    let found: Vec<HistoryRow> = found.iter().map(|e| history_row(e, now)).collect();
+    let settings = app.settings.borrow().clone();
+    let output_folder = settings.output_dir.as_deref().map(tildify).unwrap_or_default();
+    let banner = {
+        let up = app.updates.borrow();
+        match (&up.installed, &up.info) {
+            (Some(v), _) => Banner::Restart { installed: v.clone() },
+            (None, Some(i)) if i.available => Banner::Update { latest: i.latest.clone(), current: i.current.clone() },
+            _ if !app.shortcut.borrow().ok && app.shortcut.borrow().backend != Backend::Manual => Banner::Shortcut,
+            _ => Banner::None,
+        }
+    };
+    let families = format_families();
+    let ctx = palette::Ctx {
+        version: updater::CURRENT_VERSION,
+        shortcut: &settings.shortcut,
+        banner,
+        recent: &recent,
+        found: &found,
+        history_total: total,
+        tools: app.updates.borrow().tools,
+        settings: &settings,
+        output_folder: &output_folder,
+        families: &families,
+        repository: branding::REPOSITORY,
+        author_url: branding::AUTHOR_URL,
+    };
+    let items = palette::items(&ctx, &query);
+    with_win(app, |w| w.global::<Prefs>().set_palette(ModelRc::new(VecModel::from(items))));
+}
+
+/// Run a command picked on the home view (pages are opened by the UI itself).
+fn palette_run(app: &Rc<App>, action: &str, arg: &str) {
+    match action {
+        "convert" => crate::popup::open_empty(app, None, ""),
+        "open" => nutshell_platform::desktop::open(Path::new(arg)),
+        "url" => {
+            nutshell_platform::desktop::open_url(arg);
+        }
+        "update" => {
+            let available = app.updates.borrow().info.as_ref().is_some_and(|i| i.available) || app.updates.borrow().installed.is_some();
+            if available {
+                install_update(app);
+            } else {
+                with_win(app, |w| w.set_tab(s("about")));
+                check_updates(app, true);
+            }
+        }
+        "restart" => restart(app),
+        "quit" => crate::app::quit(app),
+        "reset-shortcut" => {
+            crate::shortcut::reset(app);
+            refresh_shortcut(app);
+        }
+        other => log::warn!("unknown palette action {other:?}"),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -608,6 +704,8 @@ fn refresh_about(app: &Rc<App>) {
         p.set_update_busy(up.busy);
         p.set_restart_pending(up.installed.is_some());
     });
+    drop(up);
+    refresh_palette(app);
 }
 
 /// Is a newer version installed on disk than the one running? Runs

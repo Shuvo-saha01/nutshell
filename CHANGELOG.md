@@ -7,23 +7,25 @@ All notable changes to Nutshell are documented here. The format follows
 ## [2.2.0] - 2026-12-03
 
 ### Changed
-- **A redesigned application window.** The Settings window is now Nutshell's
-  main window, with a sidebar in three sections: Workspace (Overview,
-  History), Preferences (General, Keyboard Shortcuts, Conversion,
-  Integrations) and Application (About & Updates). The sidebar footer shows
-  the version, whether the shortcut is registered and that files stay local.
+- **The application window is a command center.** Opening Nutshell shows
+  one search field and a list: suggestions (Convert Files… and your latest
+  conversions), the settings pages, the format families and commands such
+  as Check for Updates, Restart and Quit. Type to search settings (for
+  example "webp" or "dark"), your conversion history, formats and commands;
+  ↑/↓ move, ↵ runs the highlighted row, Esc clears the search or goes back,
+  Ctrl+O chooses files to convert.
+- Settings pages open in the same window with a back button; every setting
+  and action is still there. "Dependencies" is now **Integrations** and
+  "Shortcut" is **Keyboard Shortcuts**.
 - A new look for the window: graphite and walnut surfaces with a copper
   accent, in light and dark (following the Appearance setting). It opens at
-  1050×700 and can shrink to 760×520. The shortcut popup is unchanged.
-- "Dependencies" is now **Integrations** and "Shortcut" is **Keyboard
-  Shortcuts**. Every setting and action is where it was, grouped by topic.
+  820×580 and can shrink to 640×440. The shortcut popup is unchanged.
 
 ### Added
-- **Overview**: quick conversion with the current shortcut and a Choose
-  Files button, the supported format families counted from the conversion
-  registry, and your most recent conversions with open / show in folder.
-- **Search in History**, by file name, path or format.
-- Opening Nutshell from the app grid shows the Overview.
+- **Search in History**, by file name, path or format; ↑/↓ and ↵ open a
+  result, Ctrl+↵ shows it in its folder.
+- When an update is available or waiting for a restart, it is the first row
+  of the list.
 
 ## [2.1.0] - 2026-12-03
 

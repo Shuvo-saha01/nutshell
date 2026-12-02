@@ -423,7 +423,8 @@ export component AKey inherits Rectangle {
     t := Text {
         text: root.text;
         color: AppTheme.text;
-        font-size: root.large ? AppTheme.font-lg : AppTheme.font-xs;
+        // arrows and other symbols read better a little larger
+        font-size: root.large ? AppTheme.font-lg : root.text == "↵" ? 15px : AppTheme.font-xs;
         font-weight: 600;
     }
 }
@@ -439,168 +440,63 @@ export component AKeys inherits HorizontalLayout {
     }
 }
 
-export component ANavHeading inherits Rectangle {
-    in property <string> text;
-    height: 30px;
-    Text {
-        x: 10px;
-        y: parent.height - self.height - 5px;
-        text: root.text;
-        color: AppTheme.text-3;
-        font-size: 10.5px;
-        font-weight: 650;
-        letter-spacing: 0.7px;
-    }
-}
-
-export component ANavItem inherits Rectangle {
-    in property <string> label;
-    in property <image> icon;
-    in property <bool> active;
-    callback clicked;
-    height: 30px;
-    border-radius: AppTheme.radius-sm;
-    background: active ? AppTheme.accent-soft : ta.has-hover ? AppTheme.hover : transparent;
-    animate background { duration: AppTheme.normal; }
-    accessible-role: tab;
-    accessible-label: label;
-    accessible-item-selected: active;
-    accessible-action-default => { clicked(); }
-    // selection marker
-    Rectangle {
-        x: 0;
-        y: (parent.height - self.height) / 2;
-        width: 2px;
-        height: root.active ? 14px : 0px;
-        border-radius: 1px;
-        background: AppTheme.accent;
-        animate height { duration: AppTheme.normal; easing: Motion.ease-out; }
-    }
-    HorizontalLayout {
-        padding-left: 10px;
-        spacing: 10px;
-        Icon {
-            source: root.icon;
-            size: 15px;
-            colorize: root.active ? AppTheme.accent-text : AppTheme.text-3;
-            y: (parent.height - self.height) / 2;
-            animate colorize { duration: AppTheme.normal; }
-        }
-        Text {
-            text: root.label;
-            color: root.active ? AppTheme.text : AppTheme.text-2;
-            font-size: AppTheme.font-md;
-            font-weight: root.active ? 600 : 500;
-            vertical-alignment: center;
-            animate color { duration: AppTheme.normal; }
-        }
-    }
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
-// Page title, subtitle and actions on the right (children).
-export component APageHeader inherits HorizontalLayout {
-    in property <string> title;
-    in property <string> subtitle;
-    in property <bool> display: false;
-    spacing: 16px;
-    padding-bottom: 4px;
-    VerticalLayout {
-        spacing: root.display ? 6px : 4px;
-        horizontal-stretch: 1;
-        Text {
-            text: root.title;
-            color: AppTheme.text;
-            font-size: root.display ? AppTheme.font-display : AppTheme.font-title;
-            font-weight: root.display ? 650 : 620;
-            letter-spacing: root.display ? -0.4px : -0.2px;
-            wrap: word-wrap;
-        }
-        if root.subtitle != "": Text {
-            text: root.subtitle;
-            color: AppTheme.text-2;
-            font-size: AppTheme.font-md;
-            wrap: word-wrap;
-        }
-    }
-    HorizontalLayout {
-        alignment: end;
-        spacing: 8px;
-        horizontal-stretch: 0;
-        VerticalLayout {
-            alignment: start;
-            padding-top: 2px;
-            HorizontalLayout {
-                spacing: 8px;
-                @children
-            }
-        }
-    }
-}
-
-// A titled group of settings: heading (and optional note) above a surface.
+// A section of a page: a quiet label above flat rows.
 export component AGroup inherits VerticalLayout {
     in property <string> title;
     in property <string> note;
-    spacing: 8px;
+    spacing: 2px;
     if root.title != "" || root.note != "": HorizontalLayout {
-        padding-left: 2px;
-        padding-right: 2px;
+        height: 30px;
+        padding-left: 14px;
+        padding-right: 14px;
         Text {
             text: root.title;
-            color: AppTheme.text;
-            font-size: AppTheme.font-md;
+            color: AppTheme.text-3;
+            font-size: AppTheme.font-sm;
             font-weight: 600;
             horizontal-stretch: 1;
-            vertical-alignment: bottom;
+            vertical-alignment: center;
         }
         if root.note != "": Text {
             text: root.note;
             color: AppTheme.text-3;
             font-size: AppTheme.font-sm;
-            vertical-alignment: bottom;
+            vertical-alignment: center;
         }
     }
-    Rectangle {
-        border-radius: AppTheme.radius-lg;
-        background: AppTheme.surface;
-        border-width: 1px;
-        border-color: AppTheme.line;
-        VerticalLayout {
-            @children
-        }
-    }
+    @children
 }
 
 // A labelled row: title and description on the left, control on the right.
 export component ARow inherits Rectangle {
     in property <string> title;
     in property <string> description;
+    // kept for callers; rows have no separators in the palette style
     in property <bool> last: false;
     in property <bool> dim: false;
-    min-height: max(52px, texts.preferred-height);
+    min-height: max(48px, texts.preferred-height);
+    border-radius: AppTheme.radius;
+    background: hover.has-hover ? AppTheme.hover : transparent;
+    animate background { duration: AppTheme.fast; }
+    hover := TouchArea { }
     HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
+        padding-left: 14px;
+        padding-right: 14px;
         spacing: 20px;
         texts := VerticalLayout {
             alignment: center;
-            spacing: 3px;
-            padding-top: 11px;
-            padding-bottom: 11px;
+            spacing: 2px;
+            padding-top: 9px;
+            padding-bottom: 9px;
             opacity: root.dim ? 0.55 : 1;
             Text {
                 text: root.title;
                 color: AppTheme.text;
-                font-size: AppTheme.font-md;
-                font-weight: 500;
+                font-size: AppTheme.font-lg;
             }
             if root.description != "": Text {
                 text: root.description;
-                color: AppTheme.text-2;
+                color: AppTheme.text-3;
                 font-size: AppTheme.font-sm;
                 wrap: word-wrap;
             }
@@ -614,84 +510,11 @@ export component ARow inherits Rectangle {
             }
         }
     }
-    if !root.last: Rectangle {
-        x: 16px;
-        y: parent.height - 1px;
-        width: parent.width - 32px;
-        height: 1px;
-        background: AppTheme.line;
-    }
-}
-
-// Search box.
-export component ASearch inherits Rectangle {
-    in-out property <string> text;
-    in property <string> placeholder;
-    callback edited(string);
-    forward-focus: input;
-    height: 34px;
-    border-radius: AppTheme.radius;
-    background: AppTheme.surface;
-    border-width: 1px;
-    border-color: input.has-focus ? AppTheme.accent : AppTheme.line-strong;
-    animate border-color { duration: AppTheme.fast; }
-    Rectangle {
-        x: -3px;
-        y: -3px;
-        width: parent.width + 6px;
-        height: parent.height + 6px;
-        border-radius: parent.border-radius + 3px;
-        border-width: 3px;
-        border-color: input.has-focus ? AppTheme.focus.with-alpha(0.35) : transparent;
-    }
-    HorizontalLayout {
-        padding-left: 11px;
-        padding-right: 6px;
-        spacing: 8px;
-        Icon {
-            y: (parent.height - self.height) / 2;
-            source: @image-url("icons/search.svg");
-            size: 14px;
-            colorize: AppTheme.text-3;
-        }
-        Rectangle {
-            horizontal-stretch: 1;
-            input := TextInput {
-                text <=> root.text;
-                color: AppTheme.text;
-                font-size: AppTheme.font-md;
-                vertical-alignment: center;
-                single-line: true;
-                selection-background-color: AppTheme.accent-soft;
-                selection-foreground-color: AppTheme.text;
-                accessible-label: root.placeholder;
-                edited => { root.edited(self.text); }
-            }
-            if root.text == "": Text {
-                width: parent.width;
-                height: parent.height;
-                text: root.placeholder;
-                color: AppTheme.text-3;
-                font-size: AppTheme.font-md;
-                horizontal-alignment: left;
-                vertical-alignment: center;
-            }
-        }
-        if root.text != "": AIconButton {
-            y: (parent.height - self.height) / 2;
-            icon: @image-url("icons/x.svg");
-            label: "Clear search";
-            clicked => {
-                root.text = "";
-                root.edited("");
-            }
-        }
-    }
 }
 
 // Fades a page in when it is shown.
 export component APage inherits Rectangle {
-    in property <length> gap: 28px;
+    in property <length> gap: 14px;
     property <bool> shown;
     init => { shown = true; }
     opacity: shown ? 1 : 0;

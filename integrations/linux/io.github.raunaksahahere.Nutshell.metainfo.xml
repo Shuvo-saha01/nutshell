@@ -38,7 +38,7 @@
   <releases>
     <release version="2.2.0" date="2026-12-03">
       <description>
-        <p>A redesigned application window: an Overview with quick conversion, supported formats and recent activity; searchable History; and General, Keyboard Shortcuts, Conversion, Integrations and About &amp; Updates pages in a new graphite and copper look, in light and dark.</p>
+        <p>The application window is now a keyboard-driven command center: one search field for settings, conversion history, formats and commands, with settings pages in the same window, in a new graphite and copper look, light and dark.</p>
       </description>
     </release>
     <release version="2.1.0" date="2026-12-03">

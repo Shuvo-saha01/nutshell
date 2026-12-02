@@ -287,7 +287,6 @@ fn main() {
         p.set_fm_prerequisites(true);
         p.set_fm_message(s("Select files in Files and press Super+Shift+C."));
         p.set_tools_ready(1);
-        p.set_categories(ModelRc::new(VecModel::from(nutshell_app::settings_ui::format_categories())));
         let rows = vec![
             HistoryRow { id: 1, when: s("2 min ago"), name: s("Quarterly report.pdf"), route: s("PDF → PNG · 12 files in “Quarterly report PNG”"), ok: true, has_output: true, ..Default::default() },
             HistoryRow { id: 2, when: s("1 hour ago"), name: s("Team offsite.pptx"), route: s("PPTX → PDF · Team offsite.pdf"), ok: true, has_output: true, ..Default::default() },
@@ -297,33 +296,67 @@ fn main() {
         ];
         let set_history = |rows: &[HistoryRow]| {
             p.set_history(ModelRc::new(VecModel::from(rows.to_vec())));
-            p.set_recent(ModelRc::new(VecModel::from(rows.iter().take(5).cloned().collect::<Vec<_>>())));
             p.set_history_total(rows.len() as i32);
             p.set_history_matches(rows.len() as i32);
         };
         set_history(&rows);
+        // the home view's command list, built by the real palette code
+        let st = nutshell_core::settings::Settings::default();
+        let families = nutshell_app::settings_ui::format_families();
+        let palette = |query: &str, found: &[HistoryRow], banner: nutshell_app::palette::Banner| {
+            let ctx = nutshell_app::palette::Ctx {
+                version: env!("CARGO_PKG_VERSION"),
+                shortcut: "Super+Shift+C",
+                banner,
+                recent: &rows,
+                found,
+                history_total: rows.len() as u32,
+                tools: (1, 2),
+                settings: &st,
+                output_folder: "",
+                families: &families,
+                repository: nutshell_core::branding::REPOSITORY,
+                author_url: nutshell_core::branding::AUTHOR_URL,
+            };
+            p.set_palette(ModelRc::new(VecModel::from(nutshell_app::palette::items(&ctx, query))));
+        };
+        palette("", &[], nutshell_app::palette::Banner::None);
         settings.show().unwrap();
         for tab in ["overview", "history", "general", "shortcut", "conversion", "dependencies", "about"] {
             settings.set_tab(s(tab));
-            render(settings.window(), &sadapter, 1050, 700, bg, &format!("{out}/settings-{tab}-{theme}.png"));
+            settings.invoke_scroll_top();
+            render(settings.window(), &sadapter, 820, 580, bg, &format!("{out}/settings-{tab}-{theme}.png"));
         }
         // other window sizes: the minimum and a large one
-        for (tab, w, h) in [("overview", 760, 520), ("history", 760, 520), ("general", 760, 520), ("overview", 1440, 900)] {
+        for (tab, w, h) in [("overview", 640, 440), ("history", 640, 440), ("general", 640, 440), ("overview", 1100, 760)] {
             settings.set_tab(s(tab));
+            settings.invoke_scroll_top();
             render(settings.window(), &sadapter, w, h, bg, &format!("{out}/settings-{tab}-{w}x{h}-{theme}.png"));
         }
+        // searching from the home view
+        settings.set_tab(s("overview"));
+        settings.set_query(s("pdf"));
+        palette("pdf", &rows[..2], nutshell_app::palette::Banner::None);
+        render(settings.window(), &sadapter, 820, 580, bg, &format!("{out}/settings-overview-search-{theme}.png"));
+        settings.set_query(s(""));
+        palette("", &[], nutshell_app::palette::Banner::Update { latest: "2.3.0".into(), current: "2.2.0".into() });
+        settings.invoke_scroll_top();
+        render(settings.window(), &sadapter, 820, 580, bg, &format!("{out}/settings-overview-update-{theme}.png"));
+        palette("", &[], nutshell_app::palette::Banner::None);
         // searching history
         settings.set_tab(s("history"));
         p.set_history_query(s("report"));
+        settings.set_query(s("report"));
         p.set_history(ModelRc::new(VecModel::from(vec![rows[0].clone()])));
         p.set_history_matches(1);
-        render(settings.window(), &sadapter, 1050, 700, bg, &format!("{out}/settings-history-search-{theme}.png"));
+        render(settings.window(), &sadapter, 820, 580, bg, &format!("{out}/settings-history-search-{theme}.png"));
         p.set_history_query(s(""));
+        settings.set_query(s(""));
         // empty states
         set_history(&[]);
         for tab in ["overview", "history"] {
             settings.set_tab(s(tab));
-            render(settings.window(), &sadapter, 1050, 700, bg, &format!("{out}/settings-{tab}-empty-{theme}.png"));
+            render(settings.window(), &sadapter, 820, 580, bg, &format!("{out}/settings-{tab}-empty-{theme}.png"));
         }
         set_history(&rows);
         // shortcut problems: manual setup with a conflict, and recording
@@ -333,14 +366,14 @@ fn main() {
         p.set_manual_command(s("/usr/bin/nutshell --invoke"));
         p.set_conflicts(ModelRc::new(VecModel::from(vec![ConflictRow { source: s("GNOME"), action: s("Screenshot"), system: true }])));
         settings.set_tab(s("shortcut"));
-        render(settings.window(), &sadapter, 1050, 700, bg, &format!("{out}/settings-shortcut-manual-{theme}.png"));
+        render(settings.window(), &sadapter, 820, 580, bg, &format!("{out}/settings-shortcut-manual-{theme}.png"));
         p.set_conflicts(ModelRc::new(VecModel::from(Vec::<ConflictRow>::new())));
         p.set_manual_mode(false);
         p.set_shortcut_ok(true);
         p.set_shortcut_backend(s("Registered with the desktop — works even when Nutshell isn't running"));
         p.set_recording(true);
         p.set_recorded(s("Ctrl+Alt+…"));
-        render(settings.window(), &sadapter, 1050, 700, bg, &format!("{out}/settings-shortcut-recording-{theme}.png"));
+        render(settings.window(), &sadapter, 820, 580, bg, &format!("{out}/settings-shortcut-recording-{theme}.png"));
         p.set_recording(false);
         p.set_recorded(s(""));
         // an update was installed over the running version
@@ -349,7 +382,7 @@ fn main() {
         p.set_update_available(true);
         p.set_update_button(s("Restart Now"));
         p.set_update_status(s("Nutshell 2.2.0 is installed. Restart Nutshell to start using it (this window is still running 2.1.0)."));
-        render(settings.window(), &sadapter, 1050, 700, bg, &format!("{out}/settings-about-restart-{theme}.png"));
+        render(settings.window(), &sadapter, 820, 580, bg, &format!("{out}/settings-about-restart-{theme}.png"));
         p.set_restart_pending(false);
         p.set_update_available(false);
         p.set_update_button(s("Check for Updates"));

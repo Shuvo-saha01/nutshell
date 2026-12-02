@@ -5,6 +5,7 @@
 pub mod app;
 pub mod cli;
 pub mod popup;
+pub mod palette;
 pub mod settings_ui;
 pub mod shortcut;
 pub mod util;

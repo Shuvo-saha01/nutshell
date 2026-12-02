@@ -5,7 +5,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Icon, Spinner } from "widgets.slint";
 import { AppTheme } from "app-theme.slint";
-import { AButton, ButtonKind, AIconButton, ASwitch, ASegmented, ASlider, AProgress, ACode, AStatus, AKeys, ANavHeading, ANavItem, APageHeader, AGroup, ARow, ASearch, APage } from "app-widgets.slint";
+import { AButton, ButtonKind, AIconButton, ASwitch, ASegmented, ASlider, AProgress, ACode, AStatus, AKey, AKeys, AGroup, ARow, APage } from "app-widgets.slint";
 
 export struct ConflictRow {
     source: string,
@@ -37,13 +37,19 @@ export struct HistoryRow {
     has-output: bool,
 }
 
-// A family of formats on the Overview page, counted from the registry.
-export struct CategoryRow {
-    name: string,
+// One row of the home view's command list (built in palette.rs).
+export struct PaletteItem {
+    action: string,
+    arg: string,
+    title: string,
+    subtitle: string,
+    kind: string,
     icon: string,
-    formats: int,
-    routes: int,
-    examples: string,
+    tone: string,
+    // section title shown above this row, if it starts a section
+    header: string,
+    // section titles up to and including this row's (for scrolling)
+    headers: int,
 }
 
 export global Prefs {
@@ -96,9 +102,9 @@ export global Prefs {
     in property <bool> fm-can-restart;
     in property <string> fm-message;
 
-    // overview
-    in property <[CategoryRow]> categories;
-    in property <[HistoryRow]> recent;
+    // home view
+    in property <[PaletteItem]> palette;
+    in-out property <string> palette-query;
 
     // history
     in property <[HistoryRow]> history;
@@ -135,6 +141,8 @@ export global Prefs {
     callback history-clear();
     callback history-more();
     callback history-search(string);
+    callback palette-search(string);
+    callback palette-run(string, string);
     callback check-for-updates();
     callback install-update();
     callback restart-app();
@@ -148,61 +156,64 @@ export global Prefs {
 // One conversion in Recent activity and History.
 component HistoryItem inherits Rectangle {
     in property <HistoryRow> h;
-    in property <bool> last;
-    in property <bool> compact;
-    min-height: lay.preferred-height;
-    background: rta.has-hover ? AppTheme.hover : transparent;
-    animate background { duration: AppTheme.fast; }
+    in property <bool> selected;
+    callback hovered;
+    height: 48px;
+    border-radius: AppTheme.radius;
+    background: root.selected ? AppTheme.selected : transparent;
     accessible-role: list-item;
     accessible-label: h.name + ", " + h.route + ", " + h.when-full;
+    accessible-item-selected: selected;
+    property <bool> show-actions: rta.has-hover || root.selected;
     rta := TouchArea {
-        enabled: root.h.has-output;
-        mouse-cursor: pointer;
-        double-clicked => { Prefs.history-open(root.h.output); }
+        mouse-cursor: root.h.has-output ? pointer : default;
+        pointer-event(e) => { if (e.kind == PointerEventKind.move) { root.hovered(); } }
+        double-clicked => { if (root.h.has-output) { Prefs.history-open(root.h.output); } }
     }
-    lay := HorizontalLayout {
-        padding-left: 14px;
+    HorizontalLayout {
+        padding-left: 12px;
         padding-right: 8px;
-        padding-top: root.compact ? 9px : 11px;
-        padding-bottom: root.compact ? 9px : 11px;
         spacing: 12px;
         Rectangle {
-            width: 30px;
-            height: 30px;
+            width: 24px;
+            height: 24px;
             y: (parent.height - self.height) / 2;
             border-radius: AppTheme.radius-sm;
             background: root.h.ok ? AppTheme.ok-soft : root.h.cancelled ? AppTheme.surface-2 : AppTheme.danger-soft;
             Icon {
                 source: root.h.ok ? @image-url("icons/check.svg") : @image-url("icons/x.svg");
-                size: 14px;
+                size: 13px;
                 colorize: root.h.ok ? AppTheme.ok : root.h.cancelled ? AppTheme.text-3 : AppTheme.danger;
             }
         }
-        VerticalLayout {
-            alignment: center;
-            spacing: 2px;
+        HorizontalLayout {
+            spacing: 10px;
             horizontal-stretch: 1;
             Text {
                 text: root.h.name;
                 color: AppTheme.text;
-                font-size: AppTheme.font-md;
-                font-weight: 550;
+                font-size: AppTheme.font-lg;
+                vertical-alignment: center;
                 overflow: elide;
+                horizontal-stretch: 0;
+                max-width: 320px;
             }
             Text {
                 text: root.h.route + (root.h.ok ? "" : " · " + root.h.detail);
-                color: root.h.ok || root.h.cancelled ? AppTheme.text-2 : AppTheme.danger;
-                font-size: AppTheme.font-sm;
+                color: root.h.ok || root.h.cancelled ? AppTheme.text-3 : AppTheme.danger;
+                font-size: AppTheme.font-md;
+                vertical-alignment: center;
                 overflow: elide;
+                horizontal-stretch: 1;
             }
         }
-        Text {
+        if !root.show-actions: Text {
             text: root.h.when;
             color: AppTheme.text-3;
-            font-size: AppTheme.font-sm;
+            font-size: AppTheme.font-md;
             vertical-alignment: center;
         }
-        HorizontalLayout {
+        if root.show-actions: HorizontalLayout {
             spacing: 0px;
             if root.h.has-output: AIconButton {
                 y: (parent.height - self.height) / 2;
@@ -223,13 +234,6 @@ component HistoryItem inherits Rectangle {
                 clicked => { Prefs.history-delete(root.h.id); }
             }
         }
-    }
-    if !root.last: Rectangle {
-        x: 56px;
-        y: parent.height - 1px;
-        width: parent.width - 56px;
-        height: 1px;
-        background: AppTheme.line;
     }
 }
 
@@ -280,77 +284,6 @@ component EmptyState inherits VerticalLayout {
     }
 }
 
-component CategoryTile inherits Rectangle {
-    in property <CategoryRow> cat;
-    border-radius: AppTheme.radius-lg;
-    background: AppTheme.surface;
-    border-width: 1px;
-    border-color: AppTheme.line;
-    min-height: lay.preferred-height;
-    min-width: 0;
-    preferred-width: 100px;
-    horizontal-stretch: 1;
-    accessible-role: text;
-    accessible-label: cat.name + ": " + cat.formats + " formats, " + cat.routes + " conversions";
-    lay := HorizontalLayout {
-        padding: 14px;
-        spacing: 12px;
-        VerticalLayout {
-            alignment: start;
-            Rectangle {
-                width: 34px;
-                height: 34px;
-                border-radius: AppTheme.radius;
-                background: AppTheme.accent-soft;
-                Icon {
-                    size: 17px;
-                    colorize: AppTheme.accent-text;
-                    source: root.cat.icon == "image" ? @image-url("icons/image.svg")
-                        : root.cat.icon == "sheet" ? @image-url("icons/sheet.svg")
-                        : root.cat.icon == "slides" ? @image-url("icons/slides.svg")
-                        : root.cat.icon == "audio" ? @image-url("icons/music.svg")
-                        : root.cat.icon == "video" ? @image-url("icons/film.svg")
-                        : @image-url("icons/file.svg");
-                }
-            }
-        }
-        VerticalLayout {
-            spacing: 3px;
-            alignment: start;
-            horizontal-stretch: 1;
-            HorizontalLayout {
-                spacing: 8px;
-                Text {
-                    text: root.cat.name;
-                    color: AppTheme.text;
-                    font-size: AppTheme.font-md;
-                    font-weight: 600;
-                    overflow: elide;
-                    horizontal-stretch: 1;
-                }
-                Text {
-                    text: root.cat.formats;
-                    color: AppTheme.text-3;
-                    font-size: AppTheme.font-sm;
-                    font-weight: 600;
-                    accessible-role: none;
-                }
-            }
-            Text {
-                text: root.cat.examples;
-                color: AppTheme.text-2;
-                font-size: AppTheme.font-sm;
-                overflow: elide;
-            }
-            Text {
-                text: root.cat.routes + " conversions";
-                color: AppTheme.text-3;
-                font-size: AppTheme.font-xs;
-            }
-        }
-    }
-}
-
 // A clickable row that opens a link.
 component LinkRow inherits Rectangle {
     in property <string> title;
@@ -358,7 +291,8 @@ component LinkRow inherits Rectangle {
     in property <image> icon;
     in property <bool> last;
     callback clicked;
-    min-height: 52px;
+    height: 44px;
+    border-radius: AppTheme.radius;
     background: ta.has-hover ? AppTheme.hover : transparent;
     animate background { duration: AppTheme.fast; }
     accessible-role: button;
@@ -366,315 +300,114 @@ component LinkRow inherits Rectangle {
     accessible-description: description;
     accessible-action-default => { clicked(); }
     HorizontalLayout {
-        padding-left: 16px;
+        padding-left: 14px;
         padding-right: 14px;
         spacing: 12px;
         Icon {
             y: (parent.height - self.height) / 2;
             source: root.icon;
-            size: 16px;
+            size: 15px;
             colorize: AppTheme.text-2;
         }
-        VerticalLayout {
-            alignment: center;
-            spacing: 2px;
-            horizontal-stretch: 1;
-            Text {
-                text: root.title;
-                color: AppTheme.text;
-                font-size: AppTheme.font-md;
-                font-weight: 500;
-            }
-            if root.description != "": Text {
-                text: root.description;
-                color: AppTheme.text-2;
-                font-size: AppTheme.font-sm;
-                overflow: elide;
-            }
+        Text {
+            text: root.title;
+            color: AppTheme.text;
+            font-size: AppTheme.font-lg;
+            vertical-alignment: center;
         }
-        Icon {
-            y: (parent.height - self.height) / 2;
-            source: @image-url("icons/external.svg");
-            size: 14px;
-            colorize: ta.has-hover ? AppTheme.text : AppTheme.text-3;
+        Text {
+            text: root.description;
+            color: AppTheme.text-3;
+            font-size: AppTheme.font-md;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: "Link";
+            color: AppTheme.text-3;
+            font-size: AppTheme.font-md;
+            vertical-alignment: center;
         }
     }
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
-    if !root.last: Rectangle {
-        x: 44px;
-        y: parent.height - 1px;
-        width: parent.width - 44px;
-        height: 1px;
-        background: AppTheme.line;
-    }
 }
 
 // --- pages -------------------------------------------------------------------
 
-component OverviewPage inherits APage {
-    callback navigate(string);
-    // Assigned (not bound) to keep the layout free of a width -> layout loop.
-    property <int> cols: 3;
-    changed width => { root.cols = self.width > 620px ? 3 : 2; }
-
-    APageHeader {
-        display: true;
-        title: "Your files, in a nutshell.";
-        subtitle: "Everything you need to manage your file conversions.";
-    }
-
-    // quick conversion
-    Rectangle {
-        border-radius: AppTheme.radius-lg;
-        background: AppTheme.surface;
-        border-width: 1px;
-        border-color: AppTheme.line;
-        min-height: hero.preferred-height;
-        hero := HorizontalLayout {
-            padding: 22px;
-            spacing: 24px;
-            VerticalLayout {
-                spacing: 10px;
-                horizontal-stretch: 1;
-                alignment: center;
-                Text {
-                    text: "Quick convert";
-                    color: AppTheme.text;
-                    font-size: AppTheme.font-xl;
-                    font-weight: 620;
-                }
-                Text {
-                    text: Prefs.manual-mode
-                        ? "Select files in your file manager and press your desktop shortcut, or choose files here."
-                        : "Select files in " + (Prefs.fm-name == "" ? "your file manager" : Prefs.fm-name) + " and press the shortcut, or choose files here.";
-                    color: AppTheme.text-2;
-                    font-size: AppTheme.font-md;
-                    wrap: word-wrap;
-                }
-                if root.cols < 3: AKeys {
-                    keys: Prefs.shortcut-keys;
-                }
-                AStatus {
-                    kind: Prefs.shortcut-ok ? "ok" : "warn";
-                    text: Prefs.shortcut-ok ? "Shortcut active"
-                        : Prefs.manual-mode ? "Set up the shortcut in your desktop's keyboard settings"
-                        : "Shortcut not registered";
-                }
-                HorizontalLayout {
-                    alignment: start;
-                    spacing: 8px;
-                    padding-top: 4px;
-                    AButton {
-                        text: "Choose Files…";
-                        kind: ButtonKind.primary;
-                        has-icon: true;
-                        icon: @image-url("icons/file-plus.svg");
-                        clicked => { Prefs.convert-files(); }
-                    }
-                    AButton {
-                        text: "Change Shortcut";
-                        kind: ButtonKind.secondary;
-                        clicked => { root.navigate("shortcut"); }
-                    }
-                }
-            }
-            if root.cols >= 3: Rectangle {
-                width: 220px;
-                border-radius: AppTheme.radius;
-                background: AppTheme.surface-2;
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 10px;
-                    padding: 16px;
-                    HorizontalLayout {
-                        alignment: center;
-                        AKeys {
-                            keys: Prefs.shortcut-keys;
-                            large: true;
-                        }
-                    }
-                    Text {
-                        text: "Global shortcut";
-                        color: AppTheme.text-3;
-                        font-size: AppTheme.font-xs;
-                        horizontal-alignment: center;
-                    }
-                }
-            }
-        }
-    }
-
-    // supported formats
-    VerticalLayout {
-        spacing: 10px;
-        HorizontalLayout {
-            padding-left: 2px;
-            Text {
-                text: "Supported formats";
-                color: AppTheme.text;
-                font-size: AppTheme.font-md;
-                font-weight: 600;
-                horizontal-stretch: 1;
-            }
-            Text {
-                text: "Conversions run on this computer";
-                color: AppTheme.text-3;
-                font-size: AppTheme.font-sm;
-            }
-        }
-        VerticalLayout {
-            spacing: 10px;
-            for r in ceil(Prefs.categories.length / root.cols): HorizontalLayout {
-                spacing: 10px;
-                for c in root.cols: CategoryTile {
-                    cat: Prefs.categories[r * root.cols + c];
-                    opacity: r * root.cols + c < Prefs.categories.length ? 1 : 0;
-                }
-            }
-        }
-    }
-
-    // recent activity
-    VerticalLayout {
-        spacing: 10px;
-        HorizontalLayout {
-            padding-left: 2px;
-            Text {
-                text: "Recent activity";
-                color: AppTheme.text;
-                font-size: AppTheme.font-md;
-                font-weight: 600;
-                horizontal-stretch: 1;
-                vertical-alignment: center;
-            }
-            if Prefs.history-total > 0: AButton {
-                text: "View All";
-                kind: ButtonKind.ghost;
-                small: true;
-                clicked => { root.navigate("history"); }
-            }
-        }
-        Rectangle {
-            border-radius: AppTheme.radius-lg;
-            background: AppTheme.surface;
-            border-width: 1px;
-            border-color: AppTheme.line;
-            clip: true;
-            VerticalLayout {
-                for h[i] in Prefs.recent: HistoryItem {
-                    h: h;
-                    compact: true;
-                    last: i == Prefs.recent.length - 1;
-                }
-                if Prefs.recent.length == 0: EmptyState {
-                    pad: 28px;
-                    icon: @image-url("icons/history.svg");
-                    title: Prefs.history-enabled ? "No conversions yet" : "History is turned off";
-                    text: Prefs.history-enabled ? "Files you convert show up here." : "Turn it on under Conversion to see recent files here.";
-                }
-            }
-        }
-    }
-}
-
 component HistoryPage inherits APage {
-    gap: 18px;
+    in-out property <int> selected: -1;
     callback navigate(string);
+    gap: 0px;
 
-    APageHeader {
-        title: "History";
-        subtitle: Prefs.history-total == 0 ? "Conversions are listed here. Stored only on this computer."
-            : Prefs.history-total == 1 ? "1 conversion, stored only on this computer."
-            : Prefs.history-total + " conversions, stored only on this computer.";
-        if Prefs.history-total > 0: AButton {
-            text: "Clear History";
-            kind: ButtonKind.danger;
+    if Prefs.history-total == 0: EmptyState {
+        pad: 70px;
+        icon: @image-url("icons/history.svg");
+        title: Prefs.history-enabled ? "No conversions yet" : "History is turned off";
+        text: Prefs.history-enabled ? "Files you convert show up here, with buttons to open them or show them in their folder."
+            : "Nutshell isn't keeping a history. Turn it on under Conversion.";
+        if Prefs.history-enabled: AButton {
+            text: "Convert Files…";
+            kind: ButtonKind.primary;
             has-icon: true;
-            icon: @image-url("icons/trash.svg");
-            clicked => { Prefs.history-clear(); }
+            icon: @image-url("icons/file-plus.svg");
+            clicked => { Prefs.convert-files(); }
+        }
+        if !Prefs.history-enabled: AButton {
+            text: "Open Conversion Settings";
+            clicked => { root.navigate("conversion"); }
         }
     }
 
     if Prefs.history-total > 0: HorizontalLayout {
-        spacing: 12px;
-        ASearch {
+        height: 30px;
+        padding-left: 14px;
+        padding-right: 14px;
+        Text {
+            text: Prefs.history-query == "" ? "Recent conversions" : "Results";
+            color: AppTheme.text-3;
+            font-size: AppTheme.font-sm;
+            font-weight: 600;
+            vertical-alignment: center;
             horizontal-stretch: 1;
-            max-width: 420px;
-            placeholder: "Search by file name or format";
-            text <=> Prefs.history-query;
-            edited(q) => { Prefs.history-search(q); }
         }
-        if Prefs.history-query != "": Text {
-            text: Prefs.history-matches == 1 ? "1 match" : Prefs.history-matches + " matches";
+        Text {
+            text: Prefs.history-query != "" ? (Prefs.history-matches == 1 ? "1 match" : Prefs.history-matches + " matches")
+                : Prefs.history-total == 1 ? "1 conversion · stored only on this computer" : Prefs.history-total + " conversions · stored only on this computer";
             color: AppTheme.text-3;
             font-size: AppTheme.font-sm;
             vertical-alignment: center;
         }
-        Rectangle { horizontal-stretch: 0.01; }
     }
 
-    if Prefs.history-total == 0: Rectangle {
-        border-radius: AppTheme.radius-lg;
-        background: AppTheme.surface;
-        border-width: 1px;
-        border-color: AppTheme.line;
-        EmptyState {
-            pad: 56px;
-            icon: @image-url("icons/history.svg");
-            title: Prefs.history-enabled ? "No conversions yet" : "History is turned off";
-            text: Prefs.history-enabled ? "Files you convert show up here, with buttons to open them or show them in their folder."
-                : "Nutshell isn't keeping a history. Turn it on under Conversion.";
-            if Prefs.history-enabled: AButton {
-                text: "Convert Files…";
-                kind: ButtonKind.primary;
-                has-icon: true;
-                icon: @image-url("icons/file-plus.svg");
-                clicked => { Prefs.convert-files(); }
-            }
-            if !Prefs.history-enabled: AButton {
-                text: "Open Conversion Settings";
-                clicked => { root.navigate("conversion"); }
-            }
-        }
+    for h[i] in Prefs.history: HistoryItem {
+        h: h;
+        selected: i == root.selected;
+        hovered => { root.selected = i; }
     }
 
-    if Prefs.history-total > 0: Rectangle {
-        border-radius: AppTheme.radius-lg;
-        background: AppTheme.surface;
-        border-width: 1px;
-        border-color: AppTheme.line;
-        clip: true;
-        VerticalLayout {
-            for h[i] in Prefs.history: HistoryItem {
-                h: h;
-                last: i == Prefs.history.length - 1;
-            }
-            if Prefs.history.length == 0: EmptyState {
-                pad: 36px;
-                icon: @image-url("icons/search.svg");
-                title: "No matches";
-                text: "No conversion matches “" + Prefs.history-query + "”.";
-            }
-        }
+    if Prefs.history-total > 0 && Prefs.history.length == 0: EmptyState {
+        pad: 50px;
+        icon: @image-url("icons/search.svg");
+        title: "No matches";
+        text: "No conversion matches “" + Prefs.history-query + "”.";
     }
 
     if Prefs.history-has-more: HorizontalLayout {
         alignment: center;
+        padding-top: 10px;
         AButton {
             text: "Load More";
+            kind: ButtonKind.ghost;
             clicked => { Prefs.history-more(); }
         }
     }
 }
 
 component GeneralPage inherits APage {
-    APageHeader {
-        title: "General";
-        subtitle: "How Nutshell starts, looks and saves your files.";
-    }
     AGroup {
         title: "Application";
         ARow {
@@ -758,14 +491,13 @@ component GeneralPage inherits APage {
 }
 
 component ShortcutPage inherits APage {
-    APageHeader {
-        title: "Keyboard Shortcuts";
-        subtitle: "Select files in your file manager, press the shortcut, pick a format.";
-    }
     AGroup {
         title: "Convert selected files";
         VerticalLayout {
-            padding: 18px;
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: 6px;
+            padding-bottom: 10px;
             spacing: 14px;
             HorizontalLayout {
                 spacing: 16px;
@@ -901,7 +633,10 @@ component ShortcutPage inherits APage {
     if Prefs.manual-mode: AGroup {
         title: "Set it up manually";
         VerticalLayout {
-            padding: 18px;
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: 6px;
+            padding-bottom: 10px;
             spacing: 10px;
             Text {
                 text: "This desktop doesn't let apps register global shortcuts. Add a custom shortcut in your desktop's keyboard settings that runs:";
@@ -912,18 +647,18 @@ component ShortcutPage inherits APage {
             ACode { text: Prefs.manual-command; }
         }
     }
-    Text {
-        text: "Detected: " + Prefs.environment;
-        color: AppTheme.text-3;
-        font-size: AppTheme.font-sm;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-top: 4px;
+        Text {
+            text: "Detected: " + Prefs.environment;
+            color: AppTheme.text-3;
+            font-size: AppTheme.font-sm;
+        }
     }
 }
 
 component ConversionPage inherits APage {
-    APageHeader {
-        title: "Conversion";
-        subtitle: "Defaults for new conversions. You can still change them per conversion.";
-    }
     AGroup {
         title: "Images and PDF";
         ARow {
@@ -1013,30 +748,16 @@ component ConversionPage inherits APage {
 }
 
 component IntegrationsPage inherits APage {
-    APageHeader {
-        title: "Integrations";
-        subtitle: "Nutshell converts many formats itself and uses these free tools for the rest.";
-        if Prefs.deps-busy: Spinner {
-            y: 8px;
-            tint: AppTheme.text-2;
-        }
-        AButton {
-            text: "Check Again";
-            has-icon: true;
-            icon: @image-url("icons/refresh.svg");
-            enabled: !Prefs.deps-busy;
-            clicked => { Prefs.refresh-dependencies(); }
-        }
-    }
     AGroup {
         title: "Conversion engines";
         note: Prefs.tools.length == 0 ? "" : Prefs.tools-ready + " of " + Prefs.tools.length + " installed";
         for t[i] in Prefs.tools: Rectangle {
             min-height: col.preferred-height;
             col := VerticalLayout {
-                padding: 16px;
-                padding-top: 14px;
-                padding-bottom: 14px;
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 10px;
+                padding-bottom: 10px;
                 spacing: 6px;
                 HorizontalLayout {
                     spacing: 12px;
@@ -1067,13 +788,6 @@ component IntegrationsPage inherits APage {
                 }
                 if !t.installed && t.command != "": ACode { text: t.command; }
             }
-            if i < Prefs.tools.length - 1: Rectangle {
-                x: 16px;
-                y: parent.height - 1px;
-                width: parent.width - 32px;
-                height: 1px;
-                background: AppTheme.line;
-            }
         }
     }
     if Prefs.install-all != "": VerticalLayout {
@@ -1088,7 +802,10 @@ component IntegrationsPage inherits APage {
     AGroup {
         title: "File manager";
         VerticalLayout {
-            padding: 16px;
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: 6px;
+            padding-bottom: 10px;
             spacing: 10px;
             HorizontalLayout {
                 spacing: 12px;
@@ -1137,8 +854,10 @@ component IntegrationsPage inherits APage {
 
 component AboutPage inherits APage {
     HorizontalLayout {
-        spacing: 16px;
+        spacing: 14px;
         alignment: start;
+        padding-left: 14px;
+        padding-top: 8px;
         Image {
             source: @image-url("logo.png");
             width: 56px;
@@ -1163,7 +882,10 @@ component AboutPage inherits APage {
     AGroup {
         title: "Updates";
         VerticalLayout {
-            padding: 16px;
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: 6px;
+            padding-bottom: 10px;
             spacing: 12px;
             HorizontalLayout {
                 spacing: 12px;
@@ -1211,10 +933,6 @@ component AboutPage inherits APage {
                     wrap: word-wrap;
                 }
             }
-        }
-        Rectangle {
-            height: 1px;
-            background: AppTheme.line;
         }
         ARow {
             title: "Check for updates automatically";
@@ -1265,6 +983,9 @@ component AboutPage inherits APage {
     }
     VerticalLayout {
         spacing: 6px;
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 6px;
         Text {
             text: "Made by raunaksahahere · Apache License 2.0. Conversions run locally using LibreOffice, Poppler, FFmpeg and built-in Rust engines.";
             color: AppTheme.text-3;
@@ -1299,147 +1020,525 @@ component AboutPage inherits APage {
 
 // --- window ------------------------------------------------------------------
 
+
+// --- home: the command list ----------------------------------------------------
+
+component PaletteIcon inherits Rectangle {
+    in property <string> icon;
+    in property <string> tone;
+    width: 24px;
+    height: 24px;
+    border-radius: AppTheme.radius-sm;
+    background: tone == "ok" ? AppTheme.ok-soft : tone == "error" ? AppTheme.danger-soft
+        : tone == "warn" ? AppTheme.warn-soft : tone == "accent" ? AppTheme.accent-soft : AppTheme.surface-2;
+    Icon {
+        size: 14px;
+        colorize: root.tone == "ok" ? AppTheme.ok : root.tone == "error" ? AppTheme.danger
+            : root.tone == "warn" ? AppTheme.warn : root.tone == "accent" ? AppTheme.accent-text : AppTheme.text-2;
+        source: root.icon == "convert" ? @image-url("icons/file-plus.svg")
+            : root.icon == "ok" ? @image-url("icons/check.svg")
+            : root.icon == "fail" || root.icon == "cancel" || root.icon == "quit" ? @image-url("icons/x.svg")
+            : root.icon == "history" ? @image-url("icons/history.svg")
+            : root.icon == "general" ? @image-url("icons/toggle.svg")
+            : root.icon == "shortcut" ? @image-url("icons/keyboard.svg")
+            : root.icon == "conversion" || root.icon == "setting" ? @image-url("icons/sliders.svg")
+            : root.icon == "integrations" ? @image-url("icons/plug.svg")
+            : root.icon == "about" ? @image-url("icons/info.svg")
+            : root.icon == "refresh" ? @image-url("icons/refresh.svg")
+            : root.icon == "download" ? @image-url("icons/download.svg")
+            : root.icon == "code" ? @image-url("icons/code.svg")
+            : root.icon == "bug" ? @image-url("icons/bug.svg")
+            : root.icon == "user" ? @image-url("icons/user.svg")
+            : root.icon == "image" ? @image-url("icons/image.svg")
+            : root.icon == "sheet" ? @image-url("icons/sheet.svg")
+            : root.icon == "slides" ? @image-url("icons/slides.svg")
+            : root.icon == "audio" ? @image-url("icons/music.svg")
+            : root.icon == "video" ? @image-url("icons/film.svg")
+            : @image-url("icons/file.svg");
+    }
+}
+
+component SectionLabel inherits Text {
+    height: 32px;
+    color: AppTheme.text-3;
+    font-size: AppTheme.font-sm;
+    font-weight: 600;
+    vertical-alignment: center;
+    accessible-role: none;
+}
+
+component PaletteRow inherits Rectangle {
+    in property <PaletteItem> item;
+    in property <bool> selected;
+    callback hovered;
+    callback activated;
+    height: 44px;
+    border-radius: AppTheme.radius;
+    background: root.selected ? AppTheme.selected : transparent;
+    accessible-role: list-item;
+    accessible-label: item.title + (item.subtitle == "" ? "" : ", " + item.subtitle) + (item.kind == "" ? "" : ", " + item.kind);
+    accessible-item-selected: selected;
+    accessible-action-default => { activated(); }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 14px;
+        spacing: 12px;
+        PaletteIcon {
+            y: (parent.height - self.height) / 2;
+            icon: root.item.icon;
+            tone: root.item.tone;
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.item.title;
+                color: AppTheme.text;
+                font-size: AppTheme.font-lg;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 0;
+                max-width: 360px;
+            }
+            Text {
+                text: root.item.subtitle;
+                color: AppTheme.text-3;
+                font-size: AppTheme.font-md;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+        }
+        Text {
+            text: root.item.kind;
+            color: root.item.tone == "accent" ? AppTheme.accent-text : AppTheme.text-3;
+            font-size: AppTheme.font-md;
+            vertical-alignment: center;
+            max-width: 220px;
+            overflow: elide;
+        }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => { if (e.kind == PointerEventKind.move) { root.hovered(); } }
+        clicked => { root.activated(); }
+    }
+}
+
+component HomeView inherits APage {
+    in-out property <int> selected;
+    in property <string> query;
+    callback run(PaletteItem);
+    gap: 0px;
+    for item[i] in Prefs.palette: VerticalLayout {
+        if item.header != "": HorizontalLayout {
+            padding-left: 14px;
+            SectionLabel { text: item.header; }
+        }
+        PaletteRow {
+            item: item;
+            selected: i == root.selected;
+            hovered => { root.selected = i; }
+            activated => { root.run(item); }
+        }
+    }
+    if Prefs.palette.length == 0: EmptyState {
+        pad: 60px;
+        icon: @image-url("icons/search.svg");
+        title: "No results";
+        text: "Nothing matches “" + root.query + "”. Try a file name, a format or a setting.";
+    }
+}
+
+// A key hint in the footer: label and key caps, clickable.
+component Hint inherits HorizontalLayout {
+    in property <string> label;
+    in property <[string]> keys;
+    in property <bool> strong;
+    callback clicked;
+    spacing: 8px;
+    Text {
+        text: root.label;
+        color: root.strong ? AppTheme.text : AppTheme.text-2;
+        font-size: AppTheme.font-md;
+        font-weight: root.strong ? 600 : 400;
+        vertical-alignment: center;
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        AKeys { keys: root.keys; }
+    }
+}
+
+// --- window ------------------------------------------------------------------
+
 export component SettingsWindow inherits Window {
     in-out property <string> tab: "overview";
-    public function scroll-top() { scroll.content-y = 0; }
+    in-out property <string> query;
+    property <int> selected: 0;
+    property <int> hselected: -1;
+    property <bool> has-search: tab == "overview" || (tab == "history" && Prefs.history-total > 0);
+    property <length> list-pad: 6px;
+    property <length> row-h: 44px;
+    property <length> header-h: 32px;
+
+    // Back to the top of the current view, with the search field (or the
+    // page) focused. Called from Rust whenever the window is shown.
+    public function scroll-top() {
+        scroll.content-y = 0;
+        root.selected = 0;
+        root.hselected = -1;
+        if (root.has-search) { search.focus(); } else { keys.focus(); }
+    }
+    function clear-query() {
+        if (root.query == "") { return; }
+        root.query = "";
+        if (root.tab == "overview") {
+            Prefs.palette-query = "";
+            Prefs.palette-search("");
+        } else if (root.tab == "history") {
+            Prefs.history-query = "";
+            Prefs.history-search("");
+        }
+    }
     function go(t: string) {
+        root.clear-query();
         root.tab = t;
         root.scroll-top();
+    }
+    function run(item: PaletteItem) {
+        if (item.action == "page") {
+            root.go(item.arg);
+        } else {
+            Prefs.palette-run(item.action, item.arg);
+        }
+    }
+    pure function action-label(item: PaletteItem) -> string {
+        if (item.action == "page") { return "Open"; }
+        if (item.action == "convert") { return "Choose Files"; }
+        if (item.action == "open") { return "Open File"; }
+        if (item.action == "url") { return "Open Link"; }
+        if (item.action == "update") { return item.kind == "Update" ? "Update" : "Check"; }
+        if (item.action == "restart") { return "Restart"; }
+        if (item.action == "quit") { return "Quit"; }
+        return "Run";
+    }
+    pure function page-title(t: string) -> string {
+        if (t == "history") { return "History"; }
+        if (t == "general") { return "General"; }
+        if (t == "shortcut") { return "Keyboard Shortcuts"; }
+        if (t == "conversion") { return "Conversion"; }
+        if (t == "dependencies") { return "Integrations"; }
+        if (t == "about") { return "About & Updates"; }
+        return "";
+    }
+    pure function page-subtitle(t: string) -> string {
+        if (t == "history") { return "Conversions are listed here, stored only on this computer."; }
+        if (t == "general") { return "How Nutshell starts, looks and saves your files"; }
+        if (t == "shortcut") { return "Select files, press the shortcut, pick a format"; }
+        if (t == "conversion") { return "Defaults for new conversions"; }
+        if (t == "dependencies") { return "Conversion engines and file manager integration"; }
+        if (t == "about") { return "Version " + Prefs.version; }
+        return "";
+    }
+    // Scroll so that the band [top, top + h) of the content is visible.
+    function reveal(top: length, h: length) {
+        if (top + scroll.content-y < 0) {
+            scroll.content-y = -top;
+        } else if (top + h + scroll.content-y > scroll.visible-height) {
+            scroll.content-y = -(top + h - scroll.visible-height);
+        }
+    }
+    function select-row(i: int) {
+        root.selected = i;
+        if (i < 0 || i >= Prefs.palette.length) { return; }
+        // include the section title above the first row of a section
+        root.reveal(root.list-pad + i * root.row-h + (Prefs.palette[i].headers - (Prefs.palette[i].header != "" ? 1 : 0)) * root.header-h,
+            root.row-h + (Prefs.palette[i].header != "" ? root.header-h : 0));
+    }
+    function select-history(i: int) {
+        root.hselected = i;
+        root.reveal(root.list-pad + 30px + i * 48px, 48px);
     }
 
     title: "Nutshell";
     icon: @image-url("logo.png");
-    preferred-width: 1050px;
-    preferred-height: 700px;
-    min-width: 760px;
-    min-height: 520px;
+    preferred-width: 820px;
+    preferred-height: 580px;
+    min-width: 640px;
+    min-height: 440px;
     background: AppTheme.bg;
     default-font-size: AppTheme.font-md;
+    forward-focus: search;
 
-    HorizontalLayout {
-        // sidebar
-        Rectangle {
-            width: 228px;
-            background: AppTheme.sidebar;
-            Rectangle {
-                x: parent.width - 1px;
-                width: 1px;
-                background: AppTheme.line;
+    keys := FocusScope {
+        capture-key-pressed(e) => {
+            if (Prefs.recording) { return reject; }
+            if (e.text == Key.Escape) {
+                if (root.query != "") {
+                    root.clear-query();
+                    root.selected = 0;
+                    root.hselected = -1;
+                    return accept;
+                }
+                if (root.tab != "overview") {
+                    root.go("overview");
+                    return accept;
+                }
+                return reject;
             }
-            VerticalLayout {
-                padding: 12px;
-                padding-top: 18px;
-                padding-bottom: 14px;
-                spacing: 1px;
-                HorizontalLayout {
-                    padding-left: 8px;
-                    padding-bottom: 10px;
-                    spacing: 10px;
-                    Image {
-                        source: @image-url("logo.png");
-                        width: 24px;
-                        height: 24px;
+            if (e.modifiers.control && (e.text == "o" || e.text == "O")) {
+                Prefs.convert-files();
+                return accept;
+            }
+            if (root.tab == "overview") {
+                if (e.text == Key.DownArrow) {
+                    root.select-row(min(Prefs.palette.length - 1, root.selected + 1));
+                    return accept;
+                }
+                if (e.text == Key.UpArrow) {
+                    root.select-row(max(0, root.selected - 1));
+                    return accept;
+                }
+                if (e.text == Key.Return && root.selected >= 0 && root.selected < Prefs.palette.length) {
+                    root.run(Prefs.palette[root.selected]);
+                    return accept;
+                }
+            }
+            if (root.tab == "history" && Prefs.history.length > 0) {
+                if (e.text == Key.DownArrow) {
+                    root.select-history(min(Prefs.history.length - 1, root.hselected + 1));
+                    return accept;
+                }
+                if (e.text == Key.UpArrow) {
+                    root.select-history(max(0, root.hselected - 1));
+                    return accept;
+                }
+                if (e.text == Key.Return && root.hselected >= 0 && Prefs.history[root.hselected].has-output) {
+                    if (e.modifiers.control) {
+                        Prefs.history-reveal(Prefs.history[root.hselected].output);
+                    } else {
+                        Prefs.history-open(Prefs.history[root.hselected].output);
                     }
-                    Text {
-                        text: "Nutshell";
-                        color: AppTheme.text;
-                        font-size: AppTheme.font-xl;
-                        font-weight: 650;
-                        letter-spacing: -0.2px;
-                        vertical-alignment: center;
+                    return accept;
+                }
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // search bar / breadcrumb
+            Rectangle {
+                height: 58px;
+                HorizontalLayout {
+                    padding-left: root.tab == "overview" ? 20px : 12px;
+                    padding-right: 14px;
+                    spacing: 12px;
+                    if root.tab != "overview": Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        height: 28px;
+                        width: crumb.preferred-width;
+                        border-radius: AppTheme.radius-sm;
+                        background: back-ta.has-hover ? AppTheme.pressed : AppTheme.surface-2;
+                        animate background { duration: AppTheme.fast; }
+                        accessible-role: button;
+                        accessible-label: "Back";
+                        accessible-action-default => { root.go("overview"); }
+                        crumb := HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 10px;
+                            spacing: 4px;
+                            Icon {
+                                y: (parent.height - self.height) / 2;
+                                source: @image-url("icons/chevron-left.svg");
+                                size: 14px;
+                                colorize: AppTheme.text-2;
+                            }
+                            Text {
+                                text: root.page-title(root.tab);
+                                color: AppTheme.text;
+                                font-size: AppTheme.font-md;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                        back-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.go("overview"); }
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        search := TextInput {
+                            width: parent.width;
+                            height: parent.height;
+                            visible: root.has-search;
+                            enabled: root.has-search;
+                            text <=> root.query;
+                            color: AppTheme.text;
+                            font-size: 17px;
+                            vertical-alignment: center;
+                            single-line: true;
+                            selection-background-color: AppTheme.accent-soft;
+                            selection-foreground-color: AppTheme.text;
+                            accessible-label: root.tab == "history" ? "Search conversions" : "Search";
+                            edited => {
+                                if (root.tab == "overview") {
+                                    Prefs.palette-query = self.text;
+                                    Prefs.palette-search(self.text);
+                                    root.selected = 0;
+                                    scroll.content-y = 0;
+                                } else if (root.tab == "history") {
+                                    Prefs.history-query = self.text;
+                                    Prefs.history-search(self.text);
+                                    root.hselected = -1;
+                                    scroll.content-y = 0;
+                                }
+                            }
+                        }
+                        if root.has-search && root.query == "": Text {
+                            width: parent.width;
+                            height: parent.height;
+                            text: root.tab == "history" ? "Search conversions by file name or format…" : "Search settings, conversions and commands…";
+                            color: AppTheme.text-3;
+                            font-size: 17px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        if !root.has-search: Text {
+                            width: parent.width;
+                            height: parent.height;
+                            text: root.page-subtitle(root.tab);
+                            color: AppTheme.text-3;
+                            font-size: AppTheme.font-md;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    // actions on the right
+                    if root.tab == "overview": Hint {
+                        label: "Convert";
+                        keys: ["Ctrl", "O"];
+                        clicked => { Prefs.convert-files(); }
+                    }
+                    if root.tab == "history" && Prefs.history-total > 0: AButton {
+                        y: (parent.height - self.height) / 2;
+                        text: "Clear History";
+                        small: true;
+                        kind: ButtonKind.danger;
+                        has-icon: true;
+                        icon: @image-url("icons/trash.svg");
+                        clicked => { Prefs.history-clear(); }
+                    }
+                    if root.tab == "dependencies" && Prefs.deps-busy: Spinner {
+                        y: (parent.height - self.height) / 2;
+                        tint: AppTheme.text-2;
+                    }
+                    if root.tab == "dependencies": AButton {
+                        y: (parent.height - self.height) / 2;
+                        text: "Check Again";
+                        small: true;
+                        has-icon: true;
+                        icon: @image-url("icons/refresh.svg");
+                        enabled: !Prefs.deps-busy;
+                        clicked => { Prefs.refresh-dependencies(); }
                     }
                 }
-                ANavHeading { text: "WORKSPACE"; }
-                ANavItem { label: "Overview"; icon: @image-url("icons/home.svg"); active: root.tab == "overview"; clicked => { root.go("overview"); } }
-                ANavItem { label: "History"; icon: @image-url("icons/history.svg"); active: root.tab == "history"; clicked => { root.go("history"); } }
-                ANavHeading { text: "PREFERENCES"; }
-                ANavItem { label: "General"; icon: @image-url("icons/toggle.svg"); active: root.tab == "general"; clicked => { root.go("general"); } }
-                ANavItem { label: "Keyboard Shortcuts"; icon: @image-url("icons/keyboard.svg"); active: root.tab == "shortcut"; clicked => { root.go("shortcut"); } }
-                ANavItem { label: "Conversion"; icon: @image-url("icons/sliders.svg"); active: root.tab == "conversion"; clicked => { root.go("conversion"); } }
-                ANavItem { label: "Integrations"; icon: @image-url("icons/plug.svg"); active: root.tab == "dependencies"; clicked => { root.go("dependencies"); } }
-                ANavHeading { text: "APPLICATION"; }
-                ANavItem { label: "About & Updates"; icon: @image-url("icons/info.svg"); active: root.tab == "about"; clicked => { root.go("about"); } }
-                Rectangle { vertical-stretch: 1; }
-                // footer
                 Rectangle {
+                    y: parent.height - 1px;
                     height: 1px;
                     background: AppTheme.line;
                 }
+            }
+
+            // content
+            scroll := ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
                 VerticalLayout {
-                    padding-left: 10px;
-                    padding-right: 6px;
-                    padding-top: 12px;
-                    spacing: 7px;
-                    HorizontalLayout {
-                        Text {
-                            text: "Version " + Prefs.version;
-                            color: AppTheme.text-2;
-                            font-size: AppTheme.font-sm;
-                            horizontal-stretch: 1;
-                        }
-                        if Prefs.update-available: Rectangle {
-                            width: upd.preferred-width + 12px;
-                            height: 18px;
-                            border-radius: 9px;
-                            background: AppTheme.accent-soft;
-                            upd := Text {
-                                text: Prefs.restart-pending ? "Restart" : "Update";
-                                color: AppTheme.accent-text;
-                                font-size: 10.5px;
-                                font-weight: 600;
-                            }
-                            TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.go("about"); }
-                            }
-                        }
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-top: root.list-pad;
+                    padding-bottom: 12px;
+                    alignment: start;
+                    if root.tab == "overview": HomeView {
+                        selected <=> root.selected;
+                        query: root.query;
+                        run(item) => { root.run(item); }
                     }
-                    AStatus {
-                        kind: Prefs.shortcut-ok ? "ok" : "warn";
-                        text: Prefs.shortcut-ok ? Prefs.shortcut + " ready" : Prefs.manual-mode ? "Shortcut: manual setup" : "Shortcut not registered";
+                    if root.tab == "history": HistoryPage {
+                        selected <=> root.hselected;
+                        navigate(t) => { root.go(t); }
                     }
-                    HorizontalLayout {
-                        spacing: 6px;
-                        Icon {
-                            y: (parent.height - self.height) / 2;
-                            source: @image-url("icons/lock.svg");
-                            size: 12px;
-                            colorize: AppTheme.text-3;
-                        }
-                        Text {
-                            text: "Files stay local";
-                            color: AppTheme.text-3;
-                            font-size: AppTheme.font-sm;
-                            horizontal-stretch: 1;
-                        }
-                    }
+                    if root.tab == "general": GeneralPage { }
+                    if root.tab == "shortcut": ShortcutPage { }
+                    if root.tab == "conversion": ConversionPage { }
+                    if root.tab == "dependencies": IntegrationsPage { }
+                    if root.tab == "about": AboutPage { }
                 }
             }
-        }
-        // content
-        scroll := ScrollView {
-            horizontal-stretch: 1;
-            content-width: self.visible-width;
-            VerticalLayout {
-                padding-left: 40px;
-                padding-right: 40px;
-                padding-top: 34px;
-                padding-bottom: 40px;
-                alignment: start;
+
+            // footer
+            Rectangle {
+                height: 42px;
+                background: AppTheme.sidebar;
+                Rectangle {
+                    y: 0;
+                    height: 1px;
+                    background: AppTheme.line;
+                }
                 HorizontalLayout {
-                    Rectangle { horizontal-stretch: 1; }
-                    VerticalLayout {
-                        max-width: 860px;
-                        horizontal-stretch: 100;
-                        if root.tab == "overview": OverviewPage { navigate(t) => { root.go(t); } }
-                        if root.tab == "history": HistoryPage { navigate(t) => { root.go(t); } }
-                        if root.tab == "general": GeneralPage { }
-                        if root.tab == "shortcut": ShortcutPage { }
-                        if root.tab == "conversion": ConversionPage { }
-                        if root.tab == "dependencies": IntegrationsPage { }
-                        if root.tab == "about": AboutPage { }
+                    padding-left: 14px;
+                    padding-right: 12px;
+                    spacing: 14px;
+                    Image {
+                        y: (parent.height - self.height) / 2;
+                        source: @image-url("logo.png");
+                        width: 18px;
+                        height: 18px;
                     }
-                    Rectangle { horizontal-stretch: 1; }
+                    Text {
+                        text: "Nutshell " + Prefs.version + " · Files stay local";
+                        color: AppTheme.text-3;
+                        font-size: AppTheme.font-sm;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    if root.tab == "overview" && root.selected >= 0 && root.selected < Prefs.palette.length: Hint {
+                        strong: true;
+                        label: root.action-label(Prefs.palette[root.selected]);
+                        keys: ["↵"];
+                        clicked => { root.run(Prefs.palette[root.selected]); }
+                    }
+                    if root.tab == "history" && root.hselected >= 0 && root.hselected < Prefs.history.length && Prefs.history[root.hselected].has-output: Hint {
+                        strong: true;
+                        label: "Open File";
+                        keys: ["↵"];
+                        clicked => { Prefs.history-open(Prefs.history[root.hselected].output); }
+                    }
+                    if root.tab == "history" && root.hselected >= 0 && root.hselected < Prefs.history.length && Prefs.history[root.hselected].has-output: Hint {
+                        label: "Show in Folder";
+                        keys: ["Ctrl", "↵"];
+                        clicked => { Prefs.history-reveal(Prefs.history[root.hselected].output); }
+                    }
+                    if root.tab != "overview" || root.query != "": Rectangle {
+                        width: 1px;
+                        height: 14px;
+                        y: (parent.height - self.height) / 2;
+                        background: AppTheme.line-strong;
+                    }
+                    if root.tab != "overview" || root.query != "": Hint {
+                        label: root.query != "" ? "Clear" : "Back";
+                        keys: ["Esc"];
+                        clicked => {
+                            if (root.query != "") { root.clear-query(); } else { root.go("overview"); }
+                        }
+                    }
                 }
             }
         }
