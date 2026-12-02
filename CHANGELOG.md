@@ -4,6 +4,13 @@ All notable changes to Nutshell are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-02
+
+### Changed
+- The shortcut menu is now a ring of four translucent segments around the
+  file — the formats on top, left and right, "More formats" below — so the
+  desktop shows through.
+
 ## [1.1.0] - 2026-12-02
 
 ### Changed
@@ -56,5 +63,6 @@ web view, no Node.js runtime.
   APT-repository installs are updated by the system package manager.
 - Debian/Ubuntu package (`.deb`) and signed APT repository; Windows installer.
 
+[1.2.0]: https://github.com/raunaksahahere/nutshell/releases/tag/v1.2.0
 [1.1.0]: https://github.com/raunaksahahere/nutshell/releases/tag/v1.1.0
 [1.0.0]: https://github.com/raunaksahahere/nutshell/releases/tag/v1.0.0

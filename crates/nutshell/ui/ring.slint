@@ -1,13 +1,20 @@
-// The shortcut menu: up to three format cards around the selected file and a
-// "More formats" dropdown below it.
+// The shortcut menu: a ring of four translucent segments around the selected
+// file — up to three formats (top, left, right) and "More formats" below.
 //
-//                      [ PNG ]
-//          [ JPG ]   [ file ]   [ WebP ]
-//                 [ More formats ▾ ]
+//            ______________
+//            \    PNG     /
+//        |\   \__________/   /|
+//        | |  ┌──────────┐  | |
+//        |JPG |   file   | WebP
+//        | |  └──────────┘  | |
+//        |/   /‾‾‾‾‾‾‾‾‾‾\   \|
+//            / More  ▾    \
+//            ‾‾‾‾‾‾‾‾‾‾‾‾‾‾
 //
-// Each card is its own floating rectangle; the space between them is the
-// (transparent) window, so the desktop shows through. With an anchor the
-// middle is left open over the file manager's real icon.
+// The segments are the frame between the file tile and an outer box, cut
+// along the diagonals; the gaps are the (transparent) window, so the desktop
+// shows through. With an anchor the middle is left open over the file
+// manager's real icon.
 
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
@@ -24,37 +31,67 @@ component Floating inherits Rectangle {
     drop-shadow-color: Theme.card-shadow;
 }
 
-component RingCard inherits Floating {
-    in property <string> label;
+component Glass inherits Rectangle {
+    border-radius: Theme.radius;
+    background: Theme.glass;
+    border-width: 1px;
+    border-color: Theme.glass-stroke;
+}
+
+// One segment of the ring: a quadrilateral with rounded corners. Corners
+// a, b, c, d are clockwise, in this element's coordinates (px).
+component Petal inherits Rectangle {
+    in property <float> ax;
+    in property <float> ay;
+    in property <float> bx;
+    in property <float> by;
+    in property <float> cx;
+    in property <float> cy;
+    in property <float> dx;
+    in property <float> dy;
     in property <bool> focused;
+    in property <bool> open;
+    // The clickable part; segments' boxes overlap at the corners.
+    in property <length> hit-x: 0px;
+    in property <length> hit-y: 0px;
+    in property <length> hit-width: self.width;
+    in property <length> hit-height: self.height;
     callback clicked;
     callback hover-changed(bool);
     property <bool> hovering: ta.has-hover;
     changed hovering => { root.hover-changed(self.hovering); }
-
-    background: ta.pressed ? Theme.panel-2 : ta.has-hover ? Theme.panel-2.mix(Theme.panel, 0.5) : Theme.panel;
-    border-color: focused ? Theme.accent : Theme.card-border;
     accessible-role: button;
-    accessible-label: "Convert to " + label;
     accessible-action-default => { clicked(); }
 
-    // keyboard focus: a soft red ring outside the red border
-    if root.focused: Rectangle {
-        x: -3px;
-        y: -3px;
-        width: parent.width + 6px;
-        height: parent.height + 6px;
-        border-radius: parent.border-radius + 3px;
-        border-width: 2px;
-        border-color: Theme.focus-ring;
+    // " L p1 Q q p2": round the corner q between edges from p and to n
+    pure function corner(px: float, py: float, qx: float, qy: float, nx: float, ny: float) -> string {
+        let r = 9;
+        let t1 = min(r / sqrt((px - qx) * (px - qx) + (py - qy) * (py - qy)), 0.5);
+        let t2 = min(r / sqrt((nx - qx) * (nx - qx) + (ny - qy) * (ny - qy)), 0.5);
+        return " L " + (qx + (px - qx) * t1) + " " + (qy + (py - qy) * t1) + " Q " + qx + " " + qy + " " + (qx + (nx - qx) * t2) + " " + (qy + (ny - qy) * t2);
     }
-    Text {
-        text: root.label;
-        color: Theme.text;
-        font-size: Theme.font-md;
-        font-weight: 600;
+
+    Path {
+        // a little room around the box so the stroke isn't clipped
+        x: -2px;
+        y: -2px;
+        width: parent.width + 4px;
+        height: parent.height + 4px;
+        viewbox-x: -2;
+        viewbox-y: -2;
+        viewbox-width: self.width / 1px;
+        viewbox-height: self.height / 1px;
+        commands: "M " + ((root.ax + root.dx) / 2) + " " + ((root.ay + root.dy) / 2) + root.corner(root.dx, root.dy, root.ax, root.ay, root.bx, root.by) + root.corner(root.ax, root.ay, root.bx, root.by, root.cx, root.cy) + root.corner(root.bx, root.by, root.cx, root.cy, root.dx, root.dy) + root.corner(root.cx, root.cy, root.dx, root.dy, root.ax, root.ay) + " Z";
+        fill: ta.pressed ? Theme.glass-pressed : ta.has-hover || root.open ? Theme.glass-hover : Theme.glass;
+        stroke: root.focused ? Theme.accent : Theme.glass-stroke;
+        stroke-width: root.focused ? 2px : 1px;
     }
+    @children
     ta := TouchArea {
+        x: root.hit-x;
+        y: root.hit-y;
+        width: root.hit-width;
+        height: root.hit-height;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
@@ -195,13 +232,20 @@ export component Ring inherits Rectangle {
     }
 
     property <int> n: ConvertState.cards.length;
-    property <length> card-w: 92px;
-    property <length> card-h: 34px;
-    property <length> gap: 10px;
-    property <length> more-h: 30px;
-    property <length> more-w: 132px;
     property <length> cw: ConvertState.anchored ? ConvertState.anchor-width : 120px;
     property <length> ch: ConvertState.anchored ? ConvertState.anchor-height : 104px;
+    // gap between the file and the ring; ring thickness at the sides and at
+    // the top/bottom; k shifts each diagonal cut so neighbours don't touch
+    property <length> gap: 8px;
+    property <length> ts: 78px;
+    property <length> tt: 44px;
+    property <float> k: 7;
+    property <length> ring-w: cw + 2 * gap + 2 * ts;
+    property <length> ring-box-h: ch + 2 * gap + 2 * tt;
+    property <float> fw: ring-w / 1px;
+    property <float> fh: ring-box-h / 1px;
+    property <float> fts: ts / 1px;
+    property <float> ftt: tt / 1px;
     property <bool> show-more: ConvertState.more-count > 0;
     // Card under the pointer, else the keyboard-focused card.
     property <int> hint-index: ConvertState.hover-slot >= 0 ? ConvertState.hover-slot : ConvertState.focus-slot;
@@ -215,16 +259,15 @@ export component Ring inherits Rectangle {
     property <length> msg-h: alert != "" ? msg.height : any-note ? note-h : 0px;
     property <int> more-slot: show-more ? n : -1;
     property <bool> more-focused: show-more && ConvertState.focus-slot == more-slot;
-    property <length> bottom-y: card-h + gap + ch + gap;
-    property <length> msg-y: bottom-y + (show-more ? more-h + 8px : 0);
-    property <length> ring-h: msg-y + (msg-h > 0 ? msg-h : (show-more ? -8px : -gap));
+    property <length> msg-y: ring-box-h + 8px;
+    property <length> ring-h: ring-box-h + (msg-h > 0 ? msg-h + 8px : 0px);
 
     // Where the file sits, relative to this element.
-    out property <length> center-x: card-w + gap + cw / 2;
-    out property <length> center-y: card-h + gap + ch / 2;
+    out property <length> center-x: ts + gap + cw / 2;
+    out property <length> center-y: tt + gap + ch / 2;
 
-    width: card-w * 2 + gap * 2 + cw;
-    height: max(ring-h, ConvertState.picker-open ? bottom-y + more-h + 6px + more.height : 0px);
+    width: ring-w;
+    height: max(ring-h, ConvertState.picker-open ? ring-box-h + 6px + more.height : 0px);
 
     // card index for a position, or -1
     pure function slot(pos: string) -> int {
@@ -342,9 +385,9 @@ export component Ring inherits Rectangle {
     }
 
     // the file
-    if !ConvertState.anchored: Floating {
-        x: root.card-w + root.gap;
-        y: root.card-h + root.gap;
+    if !ConvertState.anchored: Glass {
+        x: root.ts + root.gap;
+        y: root.tt + root.gap;
         width: root.cw;
         height: root.ch;
         accessible-role: text;
@@ -400,40 +443,64 @@ export component Ring inherits Rectangle {
         }
     }
 
-    for card[i] in ConvertState.cards: RingCard {
+    for card[i] in ConvertState.cards: Petal {
         property <string> pos: root.pos-of(i);
-        x: pos == "top" ? root.card-w + root.gap + (root.cw - root.card-w) / 2 : pos == "left" ? 0px : root.card-w + root.gap * 2 + root.cw;
-        y: pos == "top" ? 0px : root.card-h + root.gap + (root.ch - root.card-h) / 2;
-        width: root.card-w;
-        height: root.card-h;
-        label: card.label;
+        x: pos == "right" ? root.ring-w - root.ts : 0px;
+        y: 0px;
+        width: pos == "top" ? root.ring-w : root.ts;
+        height: pos == "top" ? root.tt : root.ring-box-h;
+        ax: pos == "top" ? root.k : 0;
+        ay: pos == "top" ? 0 : pos == "left" ? root.k : root.ftt + root.k;
+        bx: pos == "top" ? root.fw - root.k : root.fts;
+        by: pos == "top" ? 0 : pos == "left" ? root.ftt + root.k : root.k;
+        cx: pos == "top" ? root.fw - root.fts - root.k : root.fts;
+        cy: pos == "top" ? root.ftt : pos == "left" ? root.fh - root.ftt - root.k : root.fh - root.k;
+        dx: pos == "top" ? root.fts + root.k : 0;
+        dy: pos == "top" ? root.ftt : pos == "left" ? root.fh - root.k : root.fh - root.ftt - root.k;
+        hit-x: pos == "top" ? root.ts : 0px;
+        hit-width: pos == "top" ? root.ring-w - 2 * root.ts : root.ts;
         focused: ConvertState.focus-slot == i;
+        accessible-label: "Convert to " + card.label;
         clicked => { ConvertState.choose(card.id); }
         hover-changed(h) => {
             if (h) { ConvertState.hover-slot = i; } else if (ConvertState.hover-slot == i) { ConvertState.hover-slot = -1; }
         }
+        Text {
+            // side segments: centred on their straight inner part
+            x: pos == "top" ? 0px : pos == "left" ? 4px : 2px;
+            width: pos == "top" ? parent.width : parent.width - 6px;
+            y: 0px;
+            height: parent.height;
+            text: card.label;
+            color: Theme.text;
+            font-size: Theme.font-lg;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
     }
 
-    if root.show-more: Floating {
-        x: (root.width - root.more-w) / 2;
-        y: root.bottom-y;
-        width: root.more-w;
-        height: root.more-h;
-        border-color: root.more-focused ? Theme.accent : Theme.card-border;
-        background: mta.has-hover || ConvertState.picker-open ? Theme.panel-2.mix(Theme.panel, 0.5) : Theme.panel;
-        accessible-role: button;
+    if root.show-more: Petal {
+        y: root.ring-box-h - root.tt;
+        x: 0px;
+        width: root.ring-w;
+        height: root.tt;
+        ax: root.fts + root.k;
+        ay: 0;
+        bx: root.fw - root.fts - root.k;
+        by: 0;
+        cx: root.fw - root.k;
+        cy: root.ftt;
+        dx: root.k;
+        dy: root.ftt;
+        hit-x: root.ts;
+        hit-width: root.ring-w - 2 * root.ts;
+        focused: root.more-focused;
+        open: ConvertState.picker-open;
         accessible-label: "More formats";
         accessible-expanded: ConvertState.picker-open;
-        accessible-action-default => { root.activate(root.more-slot); }
-        if root.more-focused: Rectangle {
-            x: -3px;
-            y: -3px;
-            width: parent.width + 6px;
-            height: parent.height + 6px;
-            border-radius: parent.border-radius + 3px;
-            border-width: 2px;
-            border-color: Theme.focus-ring;
-        }
+        clicked => { root.activate(root.more-slot); }
         HorizontalLayout {
             alignment: center;
             spacing: 6px;
@@ -450,13 +517,9 @@ export component Ring inherits Rectangle {
                 transform-rotation: ConvertState.picker-open ? 180deg : 0deg;
             }
         }
-        mta := TouchArea {
-            mouse-cursor: pointer;
-            clicked => { root.activate(root.more-slot); }
-        }
     }
 
-    msg := Floating {
+    msg := Glass {
         visible: root.message != "";
         x: (root.width - self.width) / 2;
         y: root.msg-y;
@@ -480,7 +543,7 @@ export component Ring inherits Rectangle {
     more := MoreList {
         visible: ConvertState.picker-open;
         x: (root.width - self.width) / 2;
-        y: root.bottom-y + root.more-h + 6px;
+        y: root.ring-box-h + 6px;
         picked(id) => { ConvertState.choose(id); }
         key(event) => { root.list-key(event) }
     }

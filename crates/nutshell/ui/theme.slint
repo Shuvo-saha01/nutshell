@@ -31,6 +31,12 @@ export global Theme {
     // keep them legible on light and dark backgrounds alike.
     out property <color> card-border: dark ? #ffffff2e : #1a181729;
     out property <color> card-shadow: dark ? #0000008c : #1a181740;
+    // Translucent "glass" for the shortcut menu: the desktop shows through a
+    // little, the fill stays opaque enough to keep labels readable.
+    out property <color> glass: dark ? #242322d1 : #ffffffd1;
+    out property <color> glass-hover: dark ? #2e2c2bf0 : #fffffff0;
+    out property <color> glass-pressed: dark ? #343231f5 : #f3f1eef5;
+    out property <color> glass-stroke: dark ? #ffffff38 : #1a181738;
 
     out property <length> radius-panel: 10px;
     out property <length> radius: 7px;

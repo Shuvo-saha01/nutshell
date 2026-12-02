@@ -4,7 +4,7 @@ members = ["crates/nutshell-core", "crates/nutshell-platform", "crates/nutshell"
 exclude = ["tools/release-sign"]
 
 [workspace.package]
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 license = "MIT"
 authors = ["Nutshell contributors"]

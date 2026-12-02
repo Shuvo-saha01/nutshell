@@ -36,6 +36,11 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.2.0" date="2026-12-02">
+      <description>
+        <p>The shortcut menu is now a ring of translucent segments around the selected file.</p>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-12-02">
       <description>
         <p>A compact menu around the selected file, a new icon and a quieter white-and-red look.</p>
