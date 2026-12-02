@@ -4,6 +4,9 @@ description = "Desktop integration for Nutshell: shortcuts, file-manager selecti
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 serde.workspace = true
@@ -17,10 +20,12 @@ interprocess = "2"
 notify-rust = "4"
 dark-light = "2"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 gio = "0.20"
 glib = "0.20"
-libc = "0.2"
 # Already linked through winit; loads libX11/libXrandr at runtime.
 x11-dl = "2.21"
 

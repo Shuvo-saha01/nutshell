@@ -43,7 +43,12 @@ pub fn environment() -> Environment {
     Environment { os: "windows", desktop: "Windows".into(), session: "windows".into(), is_gnome: false, distro: "Windows".into() }
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+pub fn environment() -> Environment {
+    Environment { os: "macos", desktop: "macOS".into(), session: "macos".into(), is_gnome: false, distro: "macOS".into() }
+}
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 pub fn environment() -> Environment {
     Environment { os: std::env::consts::OS, desktop: String::new(), session: "unknown".into(), is_gnome: false, distro: String::new() }
 }

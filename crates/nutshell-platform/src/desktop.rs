@@ -58,6 +58,10 @@ pub fn open(path: &Path) {
     crate::linux::desktop::open(path);
     #[cfg(windows)]
     crate::windows::open(path);
+    #[cfg(target_os = "macos")]
+    crate::macos::open(path);
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
+    let _ = path;
 }
 
 /// Show the containing folder with the file selected.
@@ -66,6 +70,10 @@ pub fn reveal(path: &Path) {
     crate::linux::desktop::reveal(path);
     #[cfg(windows)]
     crate::windows::reveal(path);
+    #[cfg(target_os = "macos")]
+    crate::macos::reveal(path);
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
+    let _ = path;
 }
 
 /// Open an http(s) link in the browser. Other schemes are refused.
@@ -77,6 +85,8 @@ pub fn open_url(url: &str) -> bool {
     crate::linux::desktop::open_uri(url);
     #[cfg(windows)]
     crate::windows::open_uri(url);
+    #[cfg(target_os = "macos")]
+    crate::macos::open_uri(url);
     true
 }
 

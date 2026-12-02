@@ -26,6 +26,8 @@ pub mod single_instance;
 pub mod linux;
 #[cfg(windows)]
 pub mod windows;
+#[cfg(target_os = "macos")]
+mod macos;
 
 pub use env::{environment, launcher_command, launcher_path, Environment};
 
