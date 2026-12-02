@@ -142,6 +142,9 @@ fn unreachable_server_and_bad_manifest() {
     assert!(matches!(updater::check_url(&format!("{}/latest.json", s.base)), Err(UpdateError::BadManifest(_))));
     let s = serve(vec![("/latest.json", br#"{"version":"not-semver"}"#.to_vec())]);
     assert!(matches!(updater::check_url(&format!("{}/latest.json", s.base)), Err(UpdateError::BadManifest(_))));
+    // no release published yet: GitHub answers 404 for releases/latest/download/…
+    let s = serve(vec![]);
+    assert!(matches!(updater::check_url(&format!("{}/latest.json", s.base)), Err(UpdateError::NotPublished)));
 }
 
 #[test]

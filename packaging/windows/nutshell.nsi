@@ -42,7 +42,7 @@ RequestExecutionLevel user
 !endif
 
 !define PRODUCT "Nutshell"
-!define PUBLISHER "Nutshell contributors"
+!define PUBLISHER "raunaksahahere"
 !define WEBSITE "https://github.com/raunaksahahere/nutshell"
 !define APP_ID "io.github.raunaksahahere.Nutshell"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Nutshell"
@@ -67,7 +67,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "${PRODUCT} Setup"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
-VIAddVersionKey "LegalCopyright" "MIT License, ${PUBLISHER}"
+VIAddVersionKey "LegalCopyright" "Apache License 2.0, ${PUBLISHER}"
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
@@ -82,6 +82,7 @@ VIAddVersionKey "LegalCopyright" "MIT License, ${PUBLISHER}"
 !define MUI_FINISHPAGE_RUN_TEXT "Start ${PRODUCT} now"
 
 !insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_LICENSE "${__FILEDIR__}/../../LICENSE"
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -131,6 +132,8 @@ Section "${PRODUCT}" SecApp
   Call WaitForAppExit
   File "/oname=nutshell.exe" "${EXE}"
   File "/oname=nutshell.ico" "${ICON}"
+  File "/oname=LICENSE.txt" "${__FILEDIR__}/../../LICENSE"
+  File "/oname=NOTICE.txt" "${__FILEDIR__}/../../NOTICE"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortCut "$SMPROGRAMS\${PRODUCT}.lnk" "$INSTDIR\nutshell.exe" "" "$INSTDIR\nutshell.exe" 0
 
@@ -226,6 +229,8 @@ Section "un.${PRODUCT}" UnSecApp
   Call un.WaitForAppExit
   Delete "$INSTDIR\nutshell.exe"
   Delete "$INSTDIR\nutshell.ico"
+  Delete "$INSTDIR\LICENSE.txt"
+  Delete "$INSTDIR\NOTICE.txt"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${PRODUCT}.lnk"

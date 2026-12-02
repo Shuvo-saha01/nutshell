@@ -139,6 +139,9 @@ pub struct UpdateInfo {
 pub enum UpdateError {
     #[error("Couldn't reach the update server. Check your internet connection.")]
     Network(String),
+    /// The server answered, but there is no published release (HTTP 404).
+    #[error("No release has been published on the update server yet.")]
+    NotPublished,
     #[error("The update server returned an invalid response.")]
     BadManifest(String),
     #[error("The downloaded update is corrupted (checksum mismatch).")]
@@ -177,7 +180,11 @@ fn get(url: &str) -> Result<ureq::http::Response<ureq::Body>, UpdateError> {
     if !url_allowed(url) {
         return Err(UpdateError::Network(format!("refusing insecure URL {url}")));
     }
-    agent().get(url).call().map_err(|e| UpdateError::Network(e.to_string()))
+    agent().get(url).call().map_err(|e| match e {
+        ureq::Error::StatusCode(404) => UpdateError::NotPublished,
+        ureq::Error::StatusCode(code) => UpdateError::BadManifest(format!("HTTP {code}")),
+        e => UpdateError::Network(e.to_string()),
+    })
 }
 
 pub fn is_newer(latest: &str, current: &str) -> bool {

@@ -102,12 +102,31 @@ repository before it expires, or `apt update` starts failing for users.
 5. **Publish the GitHub release** (the manifest URL the app polls is
    `…/releases/latest/download/latest.json`, so the release must be marked
    _latest_ and contain `latest.json`):
+   Build it with `scripts/release.sh X.Y.Z --skip-windows`: the Windows
+   installer comes from CI in the next step.
    ```sh
    git tag -s vX.Y.Z -m "Nutshell X.Y.Z" && git push origin vX.Y.Z
    gh release create vX.Y.Z release/X.Y.Z/* --title "Nutshell X.Y.Z" \
      --notes-file release/X.Y.Z-notes.md --latest
    ```
-6. **Update the APT repository** (below).
+6. **Installers from CI.** Publishing the release starts
+   `.github/workflows/installers.yml`. It builds the Windows installer
+   (cross-built on Ubuntu with `scripts/build-windows.sh`) and the universal
+   macOS app (`scripts/build-macos.sh` on a macOS runner) and attaches them.
+   With the repository secrets `NUTSHELL_SIGN_KEY` (the contents of
+   `nutshell-release.key`) and `NUTSHELL_SIGN_PASSWORD` set, it also signs
+   them, adds `windows-x86_64-nsis`, `darwin-aarch64-dmg` and
+   `darwin-x86_64-dmg` to `latest.json`, regenerates and re-signs
+   `SHA256SUMS`, and checks the result with the updater's own test before
+   uploading. Without the secrets the installers are attached unsigned (the
+   in-app updater then doesn't offer them on Windows):
+   ```sh
+   gh secret set NUTSHELL_SIGN_KEY < ~/.config/nutshell-release/nutshell-release.key
+   gh secret set NUTSHELL_SIGN_PASSWORD < ~/.config/nutshell-release/nutshell-release.key.password
+   ```
+   Re-run it for an existing release from Actions → installers → Run workflow.
+7. **Update the APT repository** (below), once it is set up. It is not
+   published yet, so the README doesn't advertise it.
 
 ## latest.json
 

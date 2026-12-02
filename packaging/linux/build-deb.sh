@@ -111,15 +111,31 @@ Upstream-Contact: $HOMEPAGE/issues
 Source: $HOMEPAGE
 
 Files: *
-Copyright: 2026 Nutshell contributors
-License: MIT
+Copyright: 2026 raunaksahahere and Nutshell contributors
+License: Apache-2.0
 Comment: /usr/bin/nutshell statically links third-party Rust crates, each
  under its own license (mostly MIT and/or Apache-2.0). They are listed with
  their license expressions in /usr/share/doc/nutshell/third-party-crates.txt.
+ The user interface is made with Slint (https://slint.dev), used under the
+ Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0.
 
-License: MIT
-$(sed -n '/^Permission/,$p' LICENSE | sed 's/^$/./; s/^/ /')
+License: Apache-2.0
+ Licensed under the Apache License, Version 2.0 (the "License"); you may not
+ use this file except in compliance with the License. You may obtain a copy of
+ the License at
+ .
+     http://www.apache.org/licenses/LICENSE-2.0
+ .
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+ WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+ License for the specific language governing permissions and limitations under
+ the License.
+ .
+ On Debian systems, the complete text of the Apache License, Version 2.0 can be
+ found in "/usr/share/common-licenses/Apache-2.0".
 EOF
+install -m644 NOTICE "$DOC/NOTICE"
 
 # Debian changelog (native package: changelog.gz).
 CHANGELOG_DATE="$(date -u -R -d "@$SOURCE_DATE_EPOCH")"

@@ -2,11 +2,11 @@
 <component type="desktop-application">
   <id>io.github.raunaksahahere.Nutshell</id>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>MIT</project_license>
+  <project_license>Apache-2.0</project_license>
   <name>Nutshell</name>
   <summary>Convert files with a keyboard shortcut</summary>
   <developer id="io.github.raunaksahahere">
-    <name>Nutshell contributors</name>
+    <name>raunaksahahere</name>
   </developer>
   <description>
     <p>Select files in GNOME Files, press your shortcut, and choose a format. Nutshell converts documents, images, spreadsheets, presentations, audio and video locally — files never leave your computer.</p>
@@ -36,14 +36,9 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="1.2.0" date="2026-12-02">
+    <release version="2.0.0" date="2026-12-02">
       <description>
-        <p>The shortcut menu is now a ring of translucent segments around the selected file.</p>
-      </description>
-    </release>
-    <release version="1.1.0" date="2026-12-02">
-      <description>
-        <p>A compact menu around the selected file, a new icon and a quieter white-and-red look.</p>
+        <p>The shortcut opens a small translucent ring of formats around the selected file. New icon, a quieter white-and-red look, and the Apache 2.0 license.</p>
       </description>
     </release>
     <release version="1.0.0" date="2026-12-01">

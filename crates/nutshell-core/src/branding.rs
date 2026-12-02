@@ -25,6 +25,8 @@ pub const WINDOWS_UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVers
 
 pub const WEBSITE: &str = "https://github.com/raunaksahahere/nutshell";
 pub const REPOSITORY: &str = "https://github.com/raunaksahahere/nutshell";
+/// The author's site, linked from Settings → About.
+pub const AUTHOR_URL: &str = "https://raunaksahahere.github.io";
 pub const RELEASES_PAGE: &str = "https://github.com/raunaksahahere/nutshell/releases";
 
 /// Release manifest checked for updates. Overridable at runtime with

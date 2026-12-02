@@ -269,7 +269,7 @@ fn main() {
         let sadapter = fake.windows.borrow().last().unwrap().clone();
         settings.global::<Theme>().set_dark(dark);
         let p = settings.global::<Prefs>();
-        p.set_version(s("1.0.0"));
+        p.set_version(s(env!("CARGO_PKG_VERSION")));
         p.set_install_method(s("installed from a .deb package"));
         p.set_update_status(s("You're on the latest version."));
         p.set_shortcut_backend(s("Registered with the desktop — works even when Nutshell isn't running"));

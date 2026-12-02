@@ -4,22 +4,20 @@ All notable changes to Nutshell are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [1.2.0] - 2026-12-02
+## [2.0.0] - 2026-12-02
+
+A redesigned shortcut menu, a new look and icon, and installers for Windows
+and macOS built by GitHub Actions. Versions 1.1.0 and 1.2.0 were never
+published; their changes are included here.
 
 ### Changed
-- The shortcut menu is now a ring of four translucent segments around the
-  file — the formats on top, left and right, "More formats" below — so the
-  desktop shows through.
-
-## [1.1.0] - 2026-12-02
-
-### Changed
-- The shortcut now opens a small menu around the selected file instead of a
-  full-screen panel: up to three format cards (last used and popular formats
-  first) with the rest under "More formats", which can be searched by typing.
-  Arrow keys, 1–3, Enter and Esc work throughout. Routes with options, or
-  that would replace existing files, show a compact options panel; others
-  convert straight away. Known limitations are shown under the focused card.
+- **The shortcut menu is a ring around the file.** Instead of a full-screen
+  panel, the shortcut opens a small translucent ring: up to three formats on
+  top, left and right (last used and popular ones first) and "More formats"
+  below, which you can search by typing. Arrow keys, 1–3, Enter and Esc work
+  throughout. Routes with options, or that would replace existing files, show
+  a compact options panel; others convert straight away. Known limitations
+  are shown under the focused format.
 - On X11 and Windows the menu opens at the pointer — or around the icon of a
   single file selected on the Windows desktop — and stays inside the usable
   area of that monitor. On Wayland the compositor places it.
@@ -27,6 +25,22 @@ All notable changes to Nutshell are documented here. The format follows
 - New app icon (window, tray, launcher, Windows executable and installer).
 - Quieter white-and-red look throughout: white surfaces, fine warm-grey
   borders, one deep red accent for primary actions, selection and focus.
+- **License: Apache-2.0** (was MIT). `NOTICE` lists third-party components;
+  the Windows installer shows the license and installs `LICENSE.txt` and
+  `NOTICE.txt`.
+- The minimum supported Rust version is now stated correctly as 1.95 (what
+  Slint 1.19 requires); 1.80 could not build the project.
+
+### Added
+- Windows installer and macOS app (`.dmg`, Apple silicon and Intel) built by
+  GitHub Actions for every release. The macOS build is new and has no global
+  shortcut or Finder integration yet: open files with Nutshell or use
+  _Convert Files…_.
+- Settings → About links to the author's portfolio and credits Slint.
+
+### Fixed
+- The update check said "Couldn't reach the update server" when the server
+  answered but no release was published yet; it now says so.
 
 ### Performance
 - Opening the popup is faster (first frame ≈390 ms vs ≈630 ms on the test
@@ -63,6 +77,5 @@ web view, no Node.js runtime.
   APT-repository installs are updated by the system package manager.
 - Debian/Ubuntu package (`.deb`) and signed APT repository; Windows installer.
 
-[1.2.0]: https://github.com/raunaksahahere/nutshell/releases/tag/v1.2.0
-[1.1.0]: https://github.com/raunaksahahere/nutshell/releases/tag/v1.1.0
+[2.0.0]: https://github.com/raunaksahahere/nutshell/releases/tag/v2.0.0
 [1.0.0]: https://github.com/raunaksahahere/nutshell/releases/tag/v1.0.0

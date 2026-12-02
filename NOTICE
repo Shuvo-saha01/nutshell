@@ -1,0 +1,19 @@
+Nutshell
+Copyright 2026 raunaksahahere and Nutshell contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes software developed by third parties:
+
+* Slint (https://slint.dev), used under the Slint Royalty-free Desktop,
+  Mobile, and Web Applications License 2.0. Made with Slint.
+* Other Rust crates statically linked into the executable, each under its own
+  license (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, MPL-2.0 and similar
+  permissive licenses). The Debian package lists them with their license
+  expressions in /usr/share/doc/nutshell/third-party-crates.txt.
+
+Programs run as separate processes, not distributed with Nutshell:
+
+* LibreOffice (MPL-2.0), Poppler (GPL-2.0-or-later) and FFmpeg
+  (LGPL-2.1-or-later or GPL, depending on the build) are installed by the
+  user or the system package manager and invoked as external commands.

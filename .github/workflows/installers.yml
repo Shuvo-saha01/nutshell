@@ -1,0 +1,137 @@
+name: installers
+
+# Builds the Windows installer and the macOS app for a release and attaches
+# them to it. The Linux .deb, latest.json and SHA256SUMS are built and signed
+# locally by scripts/release.sh (see docs/releasing.md).
+#
+# With the repository secrets NUTSHELL_SIGN_KEY (contents of the minisign
+# secret key file) and NUTSHELL_SIGN_PASSWORD set, the installers are signed,
+# added to latest.json (so the in-app updater offers them) and SHA256SUMS is
+# regenerated and re-signed. Without them the installers are attached
+# unsigned, with checksums in SHA256SUMS-installers.txt.
+#
+# Run it by hand (Actions → installers → Run workflow) to rebuild a release's
+# installers, or with an empty tag to build from the selected branch without
+# uploading anything.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build and upload to (empty = build only)
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  windows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG || github.ref }}
+      - name: Toolchain (mingw-w64, NSIS)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mingw-w64 nsis
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: windows
+      - name: Build installer
+        run: CARGO_FLAGS=--locked NUTSHELL_OUT_DIR=dist scripts/build-windows.sh "${TAG#v}"
+        env:
+          TAG: ${{ env.TAG }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: dist/*.exe
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG || github.ref }}
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: macos
+      - name: Build app and disk image
+        run: CARGO_FLAGS=--locked NUTSHELL_OUT_DIR=dist scripts/build-macos.sh "${TAG#v}"
+        env:
+          TAG: ${{ env.TAG }}
+      - name: Smoke test
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/nutshell-dmg dist/*.dmg
+          /tmp/nutshell-dmg/Nutshell.app/Contents/MacOS/nutshell --version
+          hdiutil detach /tmp/nutshell-dmg
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  publish:
+    needs: [windows, macos]
+    if: ${{ github.event_name == 'release' || inputs.tag != '' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Sign and add to the update manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGN_KEY: ${{ secrets.NUTSHELL_SIGN_KEY }}
+          NUTSHELL_SIGN_PASSWORD: ${{ secrets.NUTSHELL_SIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd dist
+          ls -l
+          EXE="$(ls *.exe)"; DMG="$(ls *.dmg)"
+          if [ -z "$SIGN_KEY" ]; then
+            echo "::warning::NUTSHELL_SIGN_KEY is not set: attaching unsigned installers; the in-app updater won't offer them"
+            sha256sum "$EXE" "$DMG" > SHA256SUMS-installers.txt
+            gh release upload "$TAG" "$EXE" "$DMG" SHA256SUMS-installers.txt --clobber --repo "$GITHUB_REPOSITORY"
+            exit 0
+          fi
+          umask 077
+          KEY="$RUNNER_TEMP/nutshell-release.key"
+          printf '%s\n' "$SIGN_KEY" > "$KEY"
+          cargo build --quiet --release --manifest-path ../tools/release-sign/Cargo.toml
+          SIGNER=../tools/release-sign/target/release/release-sign
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --pattern '*.deb' --pattern '*.deb.minisig'
+          "$SIGNER" sign "$KEY" "$EXE" "$DMG"
+          BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          # one universal .dmg serves both Mac architectures
+          python3 ../scripts/manifest-add.py latest.json "$BASE" \
+            "windows-x86_64-nsis=$EXE" "darwin-aarch64-dmg=$DMG" "darwin-x86_64-dmg=$DMG"
+          "$SIGNER" sign "$KEY" latest.json
+          find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' -printf '%P\n' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS
+          "$SIGNER" sign "$KEY" SHA256SUMS
+          for f in "$EXE" "$DMG" latest.json SHA256SUMS; do "$SIGNER" verify ../keys/nutshell-release.pub "$f" >/dev/null; done
+          rm -f "$KEY"
+          # the finished directory must verify with the app's own updater code
+          NUTSHELL_RELEASE_DIR="$PWD" cargo test --quiet --locked --manifest-path ../Cargo.toml \
+            -p nutshell-core --test release_manifest -- --ignored --nocapture
+          gh release upload "$TAG" --clobber --repo "$GITHUB_REPOSITORY" \
+            "$EXE" "$EXE.minisig" "$DMG" "$DMG.minisig" latest.json latest.json.minisig SHA256SUMS SHA256SUMS.minisig

@@ -97,6 +97,7 @@ export global Prefs {
     in property <string> update-button: "Check for Updates";
     in property <string> update-notes;
     in property <string> repository;
+    in property <string> author-url;
 
     callback save();
     callback choose-output-folder();
@@ -895,12 +896,41 @@ component AboutPage inherits VerticalLayout {
             icon: @image-url("icons/external.svg");
             clicked => { Prefs.open-url(Prefs.repository + "/issues"); }
         }
+        Button {
+            text: "Author's Portfolio";
+            has-icon: true;
+            icon: @image-url("icons/external.svg");
+            clicked => { Prefs.open-url(Prefs.author-url); }
+        }
     }
     Text {
-        text: "MIT licensed. Conversions run locally using LibreOffice, Poppler, FFmpeg and built-in Rust engines.";
+        text: "Made by raunaksahahere · Apache License 2.0. Conversions run locally using LibreOffice, Poppler, FFmpeg and built-in Rust engines.";
         color: Theme.text-3;
         font-size: Theme.font-sm;
         wrap: word-wrap;
+    }
+    // Attribution required by the Slint Royalty-free License 2.0.
+    HorizontalLayout {
+        alignment: start;
+        spacing: 4px;
+        Text {
+            text: "User interface made with";
+            color: Theme.text-3;
+            font-size: Theme.font-sm;
+        }
+        slint-link := Text {
+            text: "Slint";
+            color: slint-ta.has-hover ? Theme.accent-strong : Theme.accent-text;
+            font-size: Theme.font-sm;
+            font-weight: 600;
+            accessible-role: button;
+            accessible-label: "Slint website";
+            accessible-action-default => { Prefs.open-url("https://slint.dev"); }
+            slint-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { Prefs.open-url("https://slint.dev"); }
+            }
+        }
     }
 }
 

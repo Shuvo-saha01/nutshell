@@ -4,12 +4,12 @@ members = ["crates/nutshell-core", "crates/nutshell-platform", "crates/nutshell"
 exclude = ["tools/release-sign"]
 
 [workspace.package]
-version = "1.2.0"
+version = "2.0.0"
 edition = "2021"
-license = "MIT"
-authors = ["Nutshell contributors"]
+license = "Apache-2.0"
+authors = ["raunaksahahere <https://raunaksahahere.github.io>"]
 repository = "https://github.com/raunaksahahere/nutshell"
-rust-version = "1.80"
+rust-version = "1.95"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

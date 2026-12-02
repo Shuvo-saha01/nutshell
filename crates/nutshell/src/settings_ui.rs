@@ -225,6 +225,7 @@ fn load_prefs(app: &Rc<App>) {
         }));
         p.set_version(s(updater::CURRENT_VERSION));
         p.set_repository(s(branding::REPOSITORY));
+        p.set_author_url(s(branding::AUTHOR_URL));
     });
 }
 
