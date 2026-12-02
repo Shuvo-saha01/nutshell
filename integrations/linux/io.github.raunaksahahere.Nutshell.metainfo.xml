@@ -36,6 +36,11 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.1.0" date="2026-12-02">
+      <description>
+        <p>A compact menu around the selected file, a new icon and a quieter white-and-red look.</p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-01">
       <description>
         <p>First release of the native (Rust + Slint) Nutshell.</p>
