@@ -123,11 +123,19 @@ impl History {
     }
 
     pub fn list(&self, limit: u32, offset: u32) -> rusqlite::Result<Vec<Entry>> {
+        self.search("", limit, offset)
+    }
+
+    /// Entries whose file name, path or formats contain `query` (case-
+    /// insensitive), newest first. An empty query lists everything.
+    pub fn search(&self, query: &str, limit: u32, offset: u32) -> rusqlite::Result<Vec<Entry>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, created_at, input_path, input_name, from_format, to_format, outputs, folder, status, error
-             FROM conversions ORDER BY id DESC LIMIT ?1 OFFSET ?2",
+             FROM conversions WHERE ?3 = '' OR input_name LIKE ?4 ESCAPE '\\' OR input_path LIKE ?4 ESCAPE '\\'
+                OR from_format LIKE ?4 ESCAPE '\\' OR to_format LIKE ?4 ESCAPE '\\'
+             ORDER BY id DESC LIMIT ?1 OFFSET ?2",
         )?;
-        let rows = stmt.query_map(params![limit, offset], |r| {
+        let rows = stmt.query_map(params![limit, offset, query.trim(), like_pattern(query)], |r| {
             let outputs: String = r.get(6)?;
             let folder: Option<String> = r.get(7)?;
             let status: String = r.get(8)?;
@@ -145,6 +153,16 @@ impl History {
             })
         })?;
         rows.collect()
+    }
+
+    /// Number of entries [`search`](Self::search) would find.
+    pub fn count_matching(&self, query: &str) -> rusqlite::Result<u32> {
+        self.conn.query_row(
+            "SELECT COUNT(*) FROM conversions WHERE ?1 = '' OR input_name LIKE ?2 ESCAPE '\\' OR input_path LIKE ?2 ESCAPE '\\'
+                OR from_format LIKE ?2 ESCAPE '\\' OR to_format LIKE ?2 ESCAPE '\\'",
+            params![query.trim(), like_pattern(query)],
+            |r| r.get(0),
+        )
     }
 
     pub fn count(&self) -> rusqlite::Result<u32> {
@@ -170,6 +188,12 @@ impl History {
             )
             .map(|_| ())
     }
+}
+
+/// `%query%` for LIKE, with LIKE's wildcards in the query taken literally.
+fn like_pattern(query: &str) -> String {
+    let q = query.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+    format!("%{q}%")
 }
 
 #[cfg(test)]
@@ -203,6 +227,23 @@ mod tests {
         assert_eq!(l[0].error.as_deref(), Some("boom"));
         assert_eq!(l[1].outputs, vec![PathBuf::from("/home/u/a.png")]);
         assert!(chrono::DateTime::parse_from_rfc3339(&l[1].created_at).is_ok());
+    }
+
+    #[test]
+    fn search_by_name_and_format() {
+        let h = History::in_memory().unwrap();
+        add(&h, "Quarterly report", Status::Success);
+        add(&h, "holiday_photo", Status::Success);
+        add(&h, "100% done", Status::Failed);
+        assert_eq!(h.search("quarterly", 10, 0).unwrap().len(), 1);
+        assert_eq!(h.search("PNG", 10, 0).unwrap().len(), 3, "matches the target format");
+        assert_eq!(h.count_matching("photo").unwrap(), 1);
+        // LIKE wildcards are literal
+        assert_eq!(h.count_matching("%").unwrap(), 1);
+        assert_eq!(h.count_matching("_photo").unwrap(), 1);
+        assert_eq!(h.count_matching("").unwrap(), 3);
+        assert_eq!(h.search("  ", 10, 0).unwrap().len(), 3);
+        assert!(h.search("nothing-like-this", 10, 0).unwrap().is_empty());
     }
 
     #[test]

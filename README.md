@@ -36,7 +36,7 @@ and FFmpeg. Nothing is uploaded.
 
 * A native Rust application with a [Slint](https://slint.dev) UI: no web view,
   no background service, about 40 MB of memory when idle.
-* Status: **v2.1.0**. Linux (GNOME first, other desktops supported) and
+* Status: **v2.2.0**. Linux (GNOME first, other desktops supported) and
   Windows are complete; macOS is new and has no global shortcut yet. See
   [limitations](#limitations).
 
@@ -170,7 +170,7 @@ and file manager in detail.
 
 * **Files never leave your computer.** All conversions run locally. Nothing is
   uploaded.
-* **The only network access is the update check** (Settings → About; it can
+* **The only network access is the update check** (Nutshell → About & Updates; it can
   be turned off). Nutshell downloads
   `https://github.com/raunaksahahere/nutshell/releases/latest/download/latest.json`
   and, if you accept an update, the new package. No identifiers, telemetry or

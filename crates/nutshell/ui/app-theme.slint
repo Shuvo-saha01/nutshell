@@ -1,0 +1,63 @@
+// Design tokens for the application window (Overview, History, preferences,
+// Integrations, About): graphite surfaces, warm walnut text and one copper
+// accent for navigation, primary actions and focus.
+//
+// Only the application window uses these. The shortcut popup keeps its own
+// tokens in theme.slint, so nothing here changes how the popup looks.
+// Light/dark follows the same switch as the rest of the app (Theme.dark,
+// driven from Rust by the Appearance setting or the system scheme).
+
+import { Theme } from "theme.slint";
+
+export global AppTheme {
+    out property <bool> dark: Theme.dark;
+
+    // surfaces
+    out property <color> bg: dark ? #191817 : #f7f5f1;
+    out property <color> sidebar: dark ? #201e1c : #efebe5;
+    out property <color> surface: dark ? #292522 : #ffffff;
+    out property <color> surface-2: dark ? #302b27 : #f0ece6;
+    out property <color> hover: dark ? #ffffff0b : #25211f0a;
+    out property <color> pressed: dark ? #ffffff14 : #25211f14;
+    out property <color> line: dark ? #ffffff12 : #25211f14;
+    out property <color> line-strong: dark ? #ffffff24 : #25211f26;
+
+    // text
+    out property <color> text: dark ? #f5f0e9 : #25211f;
+    out property <color> text-2: dark ? #b7aca1 : #766d65;
+    out property <color> text-3: dark ? #82776e : #9b928a;
+
+    // accent: copper / walnut
+    out property <color> accent: dark ? #b87548 : #a9653d;
+    out property <color> accent-hover: dark ? #c4835a : #955733;
+    out property <color> accent-soft: dark ? #b875481f : #a9653d17;
+    out property <color> accent-text: dark ? #d99b6f : #8c4f2c;
+    out property <color> on-accent: #fffaf4;
+    out property <color> focus: dark ? #b8754880 : #a9653d66;
+
+    // status
+    out property <color> ok: dark ? #8fc49f : #3b7a50;
+    out property <color> ok-soft: dark ? #8fc49f1c : #3b7a5014;
+    out property <color> warn: dark ? #e2b866 : #966612;
+    out property <color> warn-soft: dark ? #e2b8661c : #96661214;
+    out property <color> danger: dark ? #ee9387 : #a8392d;
+    out property <color> danger-soft: dark ? #ee93871c : #a8392d12;
+
+    // shape
+    out property <length> radius-lg: 10px;
+    out property <length> radius: 8px;
+    out property <length> radius-sm: 6px;
+
+    // type
+    out property <length> font-xs: 11px;
+    out property <length> font-sm: 12px;
+    out property <length> font-md: 13px;
+    out property <length> font-lg: 14px;
+    out property <length> font-xl: 16px;
+    out property <length> font-title: 21px;
+    out property <length> font-display: 26px;
+
+    // motion
+    out property <duration> fast: 100ms;
+    out property <duration> normal: 160ms;
+}

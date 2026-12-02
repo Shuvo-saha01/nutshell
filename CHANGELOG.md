@@ -4,6 +4,27 @@ All notable changes to Nutshell are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.2.0] - 2026-12-03
+
+### Changed
+- **A redesigned application window.** The Settings window is now Nutshell's
+  main window, with a sidebar in three sections: Workspace (Overview,
+  History), Preferences (General, Keyboard Shortcuts, Conversion,
+  Integrations) and Application (About & Updates). The sidebar footer shows
+  the version, whether the shortcut is registered and that files stay local.
+- A new look for the window: graphite and walnut surfaces with a copper
+  accent, in light and dark (following the Appearance setting). It opens at
+  1050×700 and can shrink to 760×520. The shortcut popup is unchanged.
+- "Dependencies" is now **Integrations** and "Shortcut" is **Keyboard
+  Shortcuts**. Every setting and action is where it was, grouped by topic.
+
+### Added
+- **Overview**: quick conversion with the current shortcut and a Choose
+  Files button, the supported format families counted from the conversion
+  registry, and your most recent conversions with open / show in folder.
+- **Search in History**, by file name, path or format.
+- Opening Nutshell from the app grid shows the Overview.
+
 ## [2.1.0] - 2026-12-03
 
 ### Added

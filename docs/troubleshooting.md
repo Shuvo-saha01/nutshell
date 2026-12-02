@@ -9,8 +9,8 @@ Run Nutshell from a terminal to see its log: `RUST_LOG=debug nutshell`.
 - Check it is registered:
   `dconf dump /org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/nutshell/`
   and that `gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings`
-  lists `.../custom-keybindings/nutshell/`. Re-save the shortcut in Settings → Shortcut if not.
-- Another shortcut may use the same keys (Settings → Shortcut shows conflicts).
+  lists `.../custom-keybindings/nutshell/`. Re-save the shortcut in Nutshell → Keyboard Shortcuts if not.
+- Another shortcut may use the same keys (Nutshell → Keyboard Shortcuts shows conflicts).
 - Run `nutshell --invoke` in a terminal to see whether Nutshell itself responds.
 
 **The shortcut ignores my selection in Files.** Install `python3-nautilus`,
@@ -19,7 +19,7 @@ restart Files with `nautilus -q`, then select the files again. Check that
 selection changes. Make sure a Files window has focus when you press the shortcut.
 
 **"LibreOffice/FFmpeg is not installed".** Install the packages listed in
-Settings → Dependencies, then reopen the dialog.
+Nutshell → Integrations, then reopen the dialog.
 
 **A document conversion fails or hangs.** You can cancel a running
 conversion; external tools are stopped (with every helper process they

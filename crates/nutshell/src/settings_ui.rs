@@ -16,9 +16,11 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::app::{on_ui, with_app, App};
 use crate::util::{file_name, relative_time, tildify};
-use crate::{ConflictRow, HistoryRow, Prefs, SettingsWindow, Theme, ToolRow};
+use crate::{CategoryRow, ConflictRow, HistoryRow, Prefs, SettingsWindow, Theme, ToolRow};
 
 const HISTORY_PAGE: u32 = 50;
+/// Conversions shown under "Recent activity" on the Overview page.
+const RECENT: u32 = 5;
 const UPDATE_INTERVAL: Duration = Duration::from_secs(6 * 3600);
 
 #[derive(Default)]
@@ -32,6 +34,8 @@ pub struct UpdateState {
     /// Polls for the installer to finish after an update was handed to it.
     install_watch: Option<slint::Timer>,
     history_shown: u32,
+    /// Text typed into the History search box.
+    history_query: String,
 }
 
 fn s(v: impl Into<SharedString>) -> SharedString {
@@ -40,8 +44,8 @@ fn s(v: impl Into<SharedString>) -> SharedString {
 
 pub fn show(app: &Rc<App>, tab: &str, token: &str) {
     let tab = match tab {
-        "general" | "shortcut" | "conversion" | "dependencies" | "history" | "about" => tab,
-        _ => "general",
+        "overview" | "general" | "shortcut" | "conversion" | "dependencies" | "history" | "about" => tab,
+        _ => "overview",
     };
     if app.settings_win.borrow().is_none() {
         match SettingsWindow::new() {
@@ -59,7 +63,12 @@ pub fn show(app: &Rc<App>, tab: &str, token: &str) {
     load_prefs(app);
     refresh_shortcut(app);
     refresh_dependencies(app);
-    app.updates.borrow_mut().history_shown = HISTORY_PAGE;
+    {
+        let mut up = app.updates.borrow_mut();
+        up.history_shown = HISTORY_PAGE;
+        up.history_query.clear();
+    }
+    with_win(app, |w| w.global::<Prefs>().set_history_query(s("")));
     refresh_history(app);
     refresh_about(app);
     check_installed(app);
@@ -161,6 +170,16 @@ fn wire(app: &Rc<App>, w: &SettingsWindow) {
             refresh_history(app);
         })
     });
+    p.on_history_search(|query| {
+        later(move |app| {
+            {
+                let mut up = app.updates.borrow_mut();
+                up.history_query = query.trim().to_string();
+                up.history_shown = HISTORY_PAGE;
+            }
+            refresh_history(app);
+        })
+    });
     p.on_history_more(|| {
         later(|app| {
             app.updates.borrow_mut().history_shown += HISTORY_PAGE;
@@ -232,6 +251,7 @@ fn load_prefs(app: &Rc<App>) {
         p.set_version(s(updater::CURRENT_VERSION));
         p.set_repository(s(branding::REPOSITORY));
         p.set_author_url(s(branding::AUTHOR_URL));
+        p.set_categories(ModelRc::new(VecModel::from(format_categories())));
     });
 }
 
@@ -330,6 +350,9 @@ pub fn refresh_shortcut(app: &Rc<App>) {
     with_win(app, |w| {
         let p = w.global::<Prefs>();
         p.set_shortcut(s(shortcut.as_str()));
+        p.set_shortcut_keys(ModelRc::new(VecModel::from(
+            shortcut.split('+').filter(|k| !k.is_empty()).map(s).collect::<Vec<SharedString>>(),
+        )));
         p.set_recording(st.recording);
         p.set_recorded(s(st.partial.as_str()));
         p.set_record_error(s(st.record_error.clone().unwrap_or_default()));
@@ -411,6 +434,7 @@ pub fn refresh_dependencies(app: &Rc<App>) {
             with_win(app, |w| {
                 let p = w.global::<Prefs>();
                 p.set_deps_busy(false);
+                p.set_tools_ready(tools.iter().filter(|t| t.installed).count() as i32);
                 p.set_tools(ModelRc::new(VecModel::from(rows)));
                 p.set_install_all(s(install_all));
                 p.set_package_manager(s(format!("{pm:?}")));
@@ -439,53 +463,93 @@ pub fn refresh_history(app: &Rc<App>) {
     if app.settings_win.borrow().is_none() {
         return;
     }
-    let shown = app.updates.borrow().history_shown.max(HISTORY_PAGE);
-    let (entries, total) = {
+    let (shown, query) = {
+        let up = app.updates.borrow();
+        (up.history_shown.max(HISTORY_PAGE), up.history_query.clone())
+    };
+    let (entries, matches, total, recent) = {
         let guard = app.history.lock().unwrap();
         match guard.as_ref() {
-            Some(h) => (h.list(shown, 0).unwrap_or_default(), h.count().unwrap_or(0)),
-            None => (vec![], 0),
+            Some(h) => (
+                h.search(&query, shown, 0).unwrap_or_default(),
+                h.count_matching(&query).unwrap_or(0),
+                h.count().unwrap_or(0),
+                h.list(RECENT, 0).unwrap_or_default(),
+            ),
+            None => (vec![], 0, 0, vec![]),
         }
     };
     let now = chrono::Local::now();
-    let rows: Vec<HistoryRow> = entries
-        .iter()
-        .map(|e| {
-            let when = chrono::DateTime::parse_from_rfc3339(&e.created_at)
-                .map(|t| t.with_timezone(&chrono::Local))
-                .ok();
-            let output: Option<PathBuf> = e.folder.clone().or_else(|| e.outputs.first().cloned()).filter(|p| p.exists());
-            let route = format!("{} → {}", e.from_format.to_uppercase(), e.to_format.to_uppercase());
-            HistoryRow {
-                id: e.id as i32,
-                when: s(when.map(|t| relative_time(t, now)).unwrap_or_default()),
-                when_full: s(when.map(|t| t.format("%c").to_string()).unwrap_or_default()),
-                name: s(if e.input_name.is_empty() { file_name(&e.input_path) } else { e.input_name.clone() }),
-                input: s(e.input_path.display().to_string()),
-                route: s(match (&e.status, output.as_ref()) {
-                    (Status::Success, Some(o)) if e.folder.is_some() => format!("{route} · {} files in “{}”", e.outputs.len(), file_name(o)),
-                    (Status::Success, Some(o)) => format!("{route} · {}", file_name(o)),
-                    (Status::Success, None) => format!("{route} · output moved or deleted"),
-                    _ => route,
-                }),
-                ok: e.status == Status::Success,
-                cancelled: e.status == Status::Cancelled,
-                detail: s(match e.status {
-                    Status::Cancelled => "Cancelled".to_string(),
-                    _ => e.error.clone().unwrap_or_default(),
-                }),
-                has_output: output.is_some(),
-                output: s(output.map(|p| p.display().to_string()).unwrap_or_default()),
-            }
-        })
-        .collect();
-    let more = (rows.len() as u32) < total;
+    let rows: Vec<HistoryRow> = entries.iter().map(|e| history_row(e, now)).collect();
+    let recent: Vec<HistoryRow> = recent.iter().map(|e| history_row(e, now)).collect();
+    let more = (rows.len() as u32) < matches;
     with_win(app, |w| {
         let p = w.global::<Prefs>();
         p.set_history(ModelRc::new(VecModel::from(rows)));
         p.set_history_total(total as i32);
+        p.set_history_matches(matches as i32);
         p.set_history_has_more(more);
+        p.set_recent(ModelRc::new(VecModel::from(recent)));
     });
+}
+
+fn history_row(e: &nutshell_core::history::Entry, now: chrono::DateTime<chrono::Local>) -> HistoryRow {
+    let when = chrono::DateTime::parse_from_rfc3339(&e.created_at)
+        .map(|t| t.with_timezone(&chrono::Local))
+        .ok();
+    let output: Option<PathBuf> = e.folder.clone().or_else(|| e.outputs.first().cloned()).filter(|p| p.exists());
+    let route = format!("{} → {}", e.from_format.to_uppercase(), e.to_format.to_uppercase());
+    HistoryRow {
+        id: e.id as i32,
+        when: s(when.map(|t| relative_time(t, now)).unwrap_or_default()),
+        when_full: s(when.map(|t| t.format("%c").to_string()).unwrap_or_default()),
+        name: s(if e.input_name.is_empty() { file_name(&e.input_path) } else { e.input_name.clone() }),
+        input: s(e.input_path.display().to_string()),
+        route: s(match (&e.status, output.as_ref()) {
+            (Status::Success, Some(o)) if e.folder.is_some() => format!("{route} · {} files in “{}”", e.outputs.len(), file_name(o)),
+            (Status::Success, Some(o)) => format!("{route} · {}", file_name(o)),
+            (Status::Success, None) => format!("{route} · output moved or deleted"),
+            _ => route,
+        }),
+        ok: e.status == Status::Success,
+        cancelled: e.status == Status::Cancelled,
+        detail: s(match e.status {
+            Status::Cancelled => "Cancelled".to_string(),
+            _ => e.error.clone().unwrap_or_default(),
+        }),
+        has_output: output.is_some(),
+        output: s(output.map(|p| p.display().to_string()).unwrap_or_default()),
+    }
+}
+
+/// Format families for the Overview page, counted from the format registry.
+/// Media is split into audio and video by MIME type.
+pub fn format_categories() -> Vec<CategoryRow> {
+    use nutshell_core::conversion::registry::ROUTES;
+    use nutshell_core::formats::{Category, Format, FORMATS};
+    type InGroup = fn(&Format) -> bool;
+    let groups: [(&str, &str, InGroup); 6] = [
+        ("Documents", "document", |f| f.category == Category::Document),
+        ("Images", "image", |f| f.category == Category::Image),
+        ("Spreadsheets", "sheet", |f| f.category == Category::Spreadsheet),
+        ("Presentations", "slides", |f| f.category == Category::Presentation),
+        ("Audio", "audio", |f| f.category == Category::Media && f.mime.starts_with("audio/")),
+        ("Video", "video", |f| f.category == Category::Media && f.mime.starts_with("video/")),
+    ];
+    groups
+        .iter()
+        .map(|(name, icon, in_group)| {
+            let formats: Vec<_> = FORMATS.iter().filter(|f| in_group(f)).collect();
+            let routes = ROUTES.iter().filter(|r| formats.iter().any(|f| f.id == r.from)).count();
+            CategoryRow {
+                name: s(*name),
+                icon: s(*icon),
+                formats: formats.len() as i32,
+                routes: routes as i32,
+                examples: s(formats.iter().take(4).map(|f| f.label).collect::<Vec<_>>().join(" · ")),
+            }
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------

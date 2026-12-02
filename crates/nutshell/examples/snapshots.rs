@@ -271,6 +271,8 @@ fn main() {
         let p = settings.global::<Prefs>();
         p.set_version(s(env!("CARGO_PKG_VERSION")));
         p.set_install_method(s("installed from a .deb package"));
+        p.set_repository(s(nutshell_core::branding::REPOSITORY));
+        p.set_author_url(s(nutshell_core::branding::AUTHOR_URL));
         p.set_update_status(s("You're on the latest version."));
         p.set_shortcut_backend(s("Registered with the desktop — works even when Nutshell isn't running"));
         p.set_shortcut_ok(true);
@@ -284,22 +286,70 @@ fn main() {
         p.set_fm_installed_where(s("system"));
         p.set_fm_prerequisites(true);
         p.set_fm_message(s("Select files in Files and press Super+Shift+C."));
-        p.set_history(ModelRc::new(VecModel::from(vec![
+        p.set_tools_ready(1);
+        p.set_categories(ModelRc::new(VecModel::from(nutshell_app::settings_ui::format_categories())));
+        let rows = vec![
             HistoryRow { id: 1, when: s("2 min ago"), name: s("Quarterly report.pdf"), route: s("PDF → PNG · 12 files in “Quarterly report PNG”"), ok: true, has_output: true, ..Default::default() },
-            HistoryRow { id: 2, when: s("Yesterday 14:02"), name: s("budget.xlsx"), route: s("XLSX → CSV"), ok: false, detail: s("The file is password-protected."), ..Default::default() },
-        ])));
-        p.set_history_total(2);
+            HistoryRow { id: 2, when: s("1 hour ago"), name: s("Team offsite.pptx"), route: s("PPTX → PDF · Team offsite.pdf"), ok: true, has_output: true, ..Default::default() },
+            HistoryRow { id: 3, when: s("Yesterday 14:02"), name: s("budget.xlsx"), route: s("XLSX → CSV"), ok: false, detail: s("The file is password-protected."), ..Default::default() },
+            HistoryRow { id: 4, when: s("Yesterday 09:15"), name: s("interview.wav"), route: s("WAV → MP3 · interview.mp3"), ok: true, has_output: true, ..Default::default() },
+            HistoryRow { id: 5, when: s("Mon 18:40"), name: s("holiday-photo.heic"), route: s("HEIC → JPG"), ok: false, cancelled: true, detail: s("Cancelled"), ..Default::default() },
+        ];
+        let set_history = |rows: &[HistoryRow]| {
+            p.set_history(ModelRc::new(VecModel::from(rows.to_vec())));
+            p.set_recent(ModelRc::new(VecModel::from(rows.iter().take(5).cloned().collect::<Vec<_>>())));
+            p.set_history_total(rows.len() as i32);
+            p.set_history_matches(rows.len() as i32);
+        };
+        set_history(&rows);
         settings.show().unwrap();
-        for tab in ["general", "shortcut", "conversion", "dependencies", "history", "about"] {
+        for tab in ["overview", "history", "general", "shortcut", "conversion", "dependencies", "about"] {
             settings.set_tab(s(tab));
-            render(settings.window(), &sadapter, 920, 660, bg, &format!("{out}/settings-{tab}-{theme}.png"));
+            render(settings.window(), &sadapter, 1050, 700, bg, &format!("{out}/settings-{tab}-{theme}.png"));
         }
+        // other window sizes: the minimum and a large one
+        for (tab, w, h) in [("overview", 760, 520), ("history", 760, 520), ("general", 760, 520), ("overview", 1440, 900)] {
+            settings.set_tab(s(tab));
+            render(settings.window(), &sadapter, w, h, bg, &format!("{out}/settings-{tab}-{w}x{h}-{theme}.png"));
+        }
+        // searching history
+        settings.set_tab(s("history"));
+        p.set_history_query(s("report"));
+        p.set_history(ModelRc::new(VecModel::from(vec![rows[0].clone()])));
+        p.set_history_matches(1);
+        render(settings.window(), &sadapter, 1050, 700, bg, &format!("{out}/settings-history-search-{theme}.png"));
+        p.set_history_query(s(""));
+        // empty states
+        set_history(&[]);
+        for tab in ["overview", "history"] {
+            settings.set_tab(s(tab));
+            render(settings.window(), &sadapter, 1050, 700, bg, &format!("{out}/settings-{tab}-empty-{theme}.png"));
+        }
+        set_history(&rows);
+        // shortcut problems: manual setup with a conflict, and recording
+        p.set_shortcut_ok(false);
+        p.set_manual_mode(true);
+        p.set_shortcut_backend(s("This desktop doesn't support global shortcuts for apps"));
+        p.set_manual_command(s("/usr/bin/nutshell --invoke"));
+        p.set_conflicts(ModelRc::new(VecModel::from(vec![ConflictRow { source: s("GNOME"), action: s("Screenshot"), system: true }])));
+        settings.set_tab(s("shortcut"));
+        render(settings.window(), &sadapter, 1050, 700, bg, &format!("{out}/settings-shortcut-manual-{theme}.png"));
+        p.set_conflicts(ModelRc::new(VecModel::from(Vec::<ConflictRow>::new())));
+        p.set_manual_mode(false);
+        p.set_shortcut_ok(true);
+        p.set_shortcut_backend(s("Registered with the desktop — works even when Nutshell isn't running"));
+        p.set_recording(true);
+        p.set_recorded(s("Ctrl+Alt+…"));
+        render(settings.window(), &sadapter, 1050, 700, bg, &format!("{out}/settings-shortcut-recording-{theme}.png"));
+        p.set_recording(false);
+        p.set_recorded(s(""));
         // an update was installed over the running version
+        settings.set_tab(s("about"));
         p.set_restart_pending(true);
         p.set_update_available(true);
         p.set_update_button(s("Restart Now"));
-        p.set_update_status(s("Nutshell 2.1.0 is installed. Restart Nutshell to start using it (this window is still running 2.0.0)."));
-        render(settings.window(), &sadapter, 920, 660, bg, &format!("{out}/settings-about-restart-{theme}.png"));
+        p.set_update_status(s("Nutshell 2.2.0 is installed. Restart Nutshell to start using it (this window is still running 2.1.0)."));
+        render(settings.window(), &sadapter, 1050, 700, bg, &format!("{out}/settings-about-restart-{theme}.png"));
         p.set_restart_pending(false);
         p.set_update_available(false);
         p.set_update_button(s("Check for Updates"));

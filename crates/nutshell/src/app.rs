@@ -151,13 +151,13 @@ pub fn handle_cli(app: &Rc<App>, cli: Cli, token: &str, first_run: bool) {
     } else if !cli.files.is_empty() {
         popup::open_files(app, cli.files, token);
     } else if cli.settings {
-        settings_ui::show(app, cli.tab.as_deref().unwrap_or("general"), token);
+        settings_ui::show(app, cli.tab.as_deref().unwrap_or("overview"), token);
     } else if cli.background && !first_run {
         // stay in the tray
     } else {
         // Plain launch from the app grid, or first run: show settings so the
         // user sees the shortcut and dependency status.
-        settings_ui::show(app, if first_run { "shortcut" } else { "general" }, token);
+        settings_ui::show(app, if first_run { "shortcut" } else { "overview" }, token);
     }
 }
 

@@ -29,7 +29,7 @@ is enabled in GNOME Tweaks or your distribution's settings). GNOME Files doesn't
 icon is drawn, so the menu shows the file's icon and name in its middle.
 
 **Other Wayland compositors.** There is no standard way for an app to
-register a global shortcut, so Settings → Shortcut shows the command to bind
+register a global shortcut, so Nutshell → Keyboard Shortcuts shows the command to bind
 manually: `nutshell --invoke`.
 
 - **KDE Plasma:** System Settings → Keyboard → Shortcuts → _Add New_ →
@@ -117,7 +117,7 @@ Only one Nutshell runs per session; further invocations are forwarded to it.
 
 ## Configuring the shortcut
 
-Open **Settings → Shortcut**, click the shortcut field and press the new
+Open **Nutshell → Keyboard Shortcuts**, click the shortcut field and press the new
 combination. Nutshell warns about combinations already used by the desktop
 (which would never reach Nutshell) and about ones that override common
 application shortcuts such as <kbd>Ctrl</kbd>+<kbd>C</kbd>. How the shortcut
@@ -135,7 +135,7 @@ conversions use well-known open-source tools, found on `PATH`:
 | FFmpeg | `ffmpeg` | all audio and video, GIF ↔ video |
 | python3-nautilus | `python3-nautilus` | GNOME Files integration |
 
-Settings → Dependencies shows what is installed and the install command for
+Nutshell → Integrations shows what is installed and the install command for
 your distribution (apt, dnf or pacman). Nutshell runs LibreOffice with its own
 private profile, so an open LibreOffice window doesn't interfere.
 
