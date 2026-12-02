@@ -55,7 +55,9 @@ impl Nautilus {
         }
         let files: Vec<PathBuf> = s.files.into_iter().filter(|p| p.is_absolute() && p.is_file()).collect();
         let folder = s.folder.filter(|f| f.is_dir());
-        Some(Selection { source: "Files", files, folder, focused: s.active, age_secs: (now() - s.updated).max(0.0) })
+        // nautilus-python exposes no item geometry (and Wayland no global
+        // coordinates), so there is no anchor.
+        Some(Selection { source: "Files", files, folder, focused: s.active, age_secs: (now() - s.updated).max(0.0), anchor: None })
     }
 }
 

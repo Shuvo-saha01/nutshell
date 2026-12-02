@@ -97,7 +97,8 @@ for f in /usr/bin/nutshell \
          /usr/share/applications/io.github.raunaksahahere.Nutshell.desktop \
          /usr/share/metainfo/io.github.raunaksahahere.Nutshell.metainfo.xml \
          /usr/share/nautilus-python/extensions/nutshell.py \
-         /usr/share/icons/hicolor/scalable/apps/io.github.raunaksahahere.Nutshell.svg \
+         /usr/share/icons/hicolor/16x16/apps/io.github.raunaksahahere.Nutshell.png \
+         /usr/share/icons/hicolor/48x48/apps/io.github.raunaksahahere.Nutshell.png \
          /usr/share/icons/hicolor/32x32/apps/io.github.raunaksahahere.Nutshell.png \
          /usr/share/icons/hicolor/64x64/apps/io.github.raunaksahahere.Nutshell.png \
          /usr/share/icons/hicolor/128x128/apps/io.github.raunaksahahere.Nutshell.png \

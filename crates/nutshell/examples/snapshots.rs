@@ -56,6 +56,18 @@ fn render(win: &slint::Window, adapter: &MinimalSoftwareWindow, w: u32, h: u32, 
     println!("wrote {path}");
 }
 
+fn warm(win: &slint::Window, adapter: &MinimalSoftwareWindow) {
+    win.set_size(slint::PhysicalSize::new(600, 600));
+    let mut buf = vec![PremultipliedRgbaColor::default(); 600 * 600];
+    for _ in 0..2 {
+        slint::platform::update_timers_and_animations();
+        adapter.request_redraw();
+        adapter.draw_if_needed(|r| {
+            r.render(&mut buf, 600);
+        });
+    }
+}
+
 fn main() {
     let out = std::env::args().nth(1).unwrap_or_else(|| "snapshots".into());
     std::fs::create_dir_all(&out).unwrap();
@@ -71,14 +83,18 @@ fn main() {
     }
     slint::platform::set_platform(Box::new(P(fake.clone()))).unwrap();
 
+    // Wallpapers to check the floating cards against.
+    let walls: [(&str, [u8; 3]); 3] = [("white", [255, 255, 255]), ("blue", [58, 96, 140]), ("night", [24, 26, 30])];
+
     for dark in [false, true] {
         let theme = if dark { "dark" } else { "light" };
-        let bg = if dark { [40, 44, 52] } else { [120, 140, 170] };
+        let bg = if dark { [40, 44, 52] } else { [214, 218, 224] };
 
         let popup = PopupWindow::new().unwrap();
         let adapter = fake.windows.borrow().last().unwrap().clone();
         popup.global::<Theme>().set_dark(dark);
         popup.set_appear(true);
+        popup.set_active(true);
         let cs = popup.global::<ConvertState>();
         cs.set_files(ModelRc::new(VecModel::from(vec![FileItem {
             name: s("Quarterly report.pdf"),
@@ -90,68 +106,163 @@ fn main() {
         }])));
         cs.set_files_title(s("Quarterly report.pdf"));
         cs.set_files_subtitle(s("PDF Document · 2.4 MB · ~/Documents"));
-        cs.set_popular(ModelRc::new(VecModel::from(
-            ["PNG", "JPG", "DOCX", "TXT"].iter().map(|l| Chip { id: s(&l.to_lowercase()), label: s(l) }).collect::<Vec<_>>(),
-        )));
+        cs.set_center_title(s("Quarte…port.pdf"));
+        cs.set_center_detail(s("PDF · 2.4 MB"));
+        let icon = nutshell_platform::file_icon::file_icon(std::path::Path::new("/x.pdf"), "application/pdf", 44);
+        if let Some(nutshell_platform::file_icon::FileIcon::Path(p)) = icon {
+            if let Ok(img) = slint::Image::load_from_path(&p) {
+                cs.set_file_icon(img);
+                cs.set_has_file_icon(true);
+            }
+        }
+        let cards = |labels: &[&str]| {
+            ModelRc::new(VecModel::from(
+                labels
+                    .iter()
+                    .map(|l| Chip {
+                        id: s(&l.to_lowercase()),
+                        label: s(l),
+                        note: s(match *l {
+                            "DOCX" => "Complex layouts may not convert exactly; text and images are kept.",
+                            "PNG" | "JPG" => "Each page becomes a separate image.",
+                            _ => "",
+                        }),
+                    })
+                    .collect::<Vec<_>>(),
+            ))
+        };
         let rows = vec![
-            FormatRow { header: true, label: s("RECENT"), ..Default::default() },
-            FormatRow { id: s("png"), label: s("PNG"), description: s("Portable Network Graphics"), available: true, recent: true, multi: true, category: s("image"), ..Default::default() },
             FormatRow { header: true, label: s("DOCUMENTS"), ..Default::default() },
-            FormatRow { id: s("docx"), label: s("DOCX"), description: s("Word Document"), available: true, category: s("document"), ..Default::default() },
             FormatRow { id: s("odt"), label: s("ODT"), description: s("OpenDocument Text"), available: false, reason: s("Needs LibreOffice"), category: s("document"), ..Default::default() },
             FormatRow { id: s("txt"), label: s("TXT"), description: s("Plain Text"), available: true, category: s("document"), ..Default::default() },
+            FormatRow { id: s("html"), label: s("HTML"), description: s("Web Page"), available: true, category: s("document"), ..Default::default() },
             FormatRow { header: true, label: s("IMAGES"), ..Default::default() },
-            FormatRow { id: s("jpg"), label: s("JPG"), description: s("JPEG Image"), available: true, multi: true, category: s("image"), ..Default::default() },
+            FormatRow { id: s("webp"), label: s("WebP"), description: s("WebP Image"), available: true, multi: true, category: s("image"), ..Default::default() },
+            FormatRow { id: s("tiff"), label: s("TIFF"), description: s("TIFF Image"), available: true, multi: true, category: s("image"), ..Default::default() },
         ];
         cs.set_rows(ModelRc::new(VecModel::from(rows)));
-        cs.set_available_count(14);
         cs.set_output_hint(s("Pages are saved in a new folder next to the original"));
-
-        // ready, picker open
-        cs.set_phase(s("ready"));
-        cs.set_picker_open(true);
-        cs.set_active_index(3);
         popup.show().unwrap();
-        render(popup.window(), &adapter, 1000, 760, bg, &format!("{out}/popup-picker-{theme}.png"));
+        let shot = |name: &str, bg: [u8; 3]| {
+            // Conditional elements are created on the first render; size
+            // the window from the state they produce.
+            warm(popup.window(), &adapter);
+            let w = popup.get_window_width().round() as u32;
+            let h = popup.get_window_height().round() as u32;
+            render(popup.window(), &adapter, w, h, bg, &format!("{out}/{name}-{theme}.png"));
+        };
 
-        // ready with selection + options
+        // the ring: three cards, the file icon in the middle
+        cs.set_phase(s("menu"));
+        cs.set_cards(cards(&["DOCX", "PNG", "JPG"]));
+        cs.set_more_count(9);
+        cs.set_focus_slot(0);
+        shot("ring", bg);
+        for (wall, color) in walls {
+            shot(&format!("ring-on-{wall}"), color);
+        }
+        // keyboard focus on "More formats", dropdown open with a search
+        cs.set_focus_slot(3);
+        cs.set_picker_open(true);
+        cs.set_active_index(2);
+        shot("ring-more", bg);
+        cs.set_search(s("t"));
+        shot("ring-search", bg);
+        cs.set_search(s(""));
         cs.set_picker_open(false);
+        // fewer targets
+        cs.set_cards(cards(&["PNG", "JPG"]));
+        cs.set_more_count(0);
+        cs.set_focus_slot(1);
+        shot("ring-two", bg);
+        cs.set_cards(cards(&["MP3"]));
+        cs.set_focus_slot(0);
+        shot("ring-one", bg);
+        // multi-file selection without a theme icon, with a warning
+        cs.set_has_file_icon(false);
+        cs.set_files(ModelRc::new(VecModel::from(["PNG", "JPG", "WEBP"].iter().map(|f| FileItem { format: s(f), ..Default::default() }).collect::<Vec<_>>())));
+        cs.set_center_title(s("3 files"));
+        cs.set_center_detail(s("JPG, PNG, WEBP"));
+        cs.set_cards(cards(&["PDF", "PNG", "WebP"]));
+        cs.set_more_count(4);
+        cs.set_warning(s("Skipping “notes.txt”: not an image"));
+        shot("ring-multi", bg);
+        cs.set_warning(s(""));
+        // anchored on the file manager's own icon (middle left open)
+        cs.set_anchored(true);
+        cs.set_anchor_width(76.0);
+        cs.set_anchor_height(86.0);
+        cs.set_cards(cards(&["DOCX", "PNG", "JPG"]));
+        cs.set_more_count(9);
+        cs.set_focus_slot(0);
+        shot("ring-anchored", bg);
+        cs.set_anchored(false);
+        // no conversions
+        cs.set_cards(cards(&[]));
+        cs.set_more_count(0);
+        cs.set_no_targets(s("Nutshell has no conversions for this format yet."));
+        shot("ring-none", bg);
+        cs.set_no_targets(s(""));
+        cs.set_files(ModelRc::new(VecModel::from(vec![FileItem { format: s("PDF"), ..Default::default() }])));
+
+        // options for the chosen format
         cs.set_selected_id(s("png"));
         cs.set_selected_label(s("PNG"));
-        cs.set_selected_description(s("Portable Network Graphics"));
         cs.set_show_pages(true);
         cs.set_page_placeholder(s("All 12 pages"));
         cs.set_show_dpi(true);
         cs.set_dpi(s("150"));
+        cs.set_note(s("Each page becomes its own image."));
         cs.set_convert_label(s("Convert to PNG"));
         cs.set_can_convert(true);
+        cs.set_phase(s("ready"));
+        shot("popup-options", bg);
+        cs.set_show_pages(false);
+        cs.set_show_dpi(false);
+        cs.set_note(s(""));
+        cs.set_selected_label(s("PDF"));
+        cs.set_show_layout(true);
+        cs.set_show_combine(true);
+        cs.set_convert_label(s("Combine 3 into PDF"));
+        cs.set_conflict(s("Will replace the existing “Photos.pdf”"));
+        shot("popup-options-layout", bg);
+        cs.set_show_layout(false);
+        cs.set_show_combine(false);
         cs.set_conflict(s(""));
-        render(popup.window(), &adapter, 1000, 760, bg, &format!("{out}/popup-ready-{theme}.png"));
 
         cs.set_running_title(s("Converting Quarterly report.pdf to PNG"));
         cs.set_stage(s("Rendering page 5 of 12"));
         cs.set_progress(0.42);
         cs.set_progress_known(true);
         cs.set_phase(s("running"));
-        render(popup.window(), &adapter, 1000, 760, bg, &format!("{out}/popup-running-{theme}.png"));
+        shot("popup-running", bg);
 
         cs.set_all_ok(true);
         cs.set_can_open(true);
         cs.set_result_title(s("Converted to PNG"));
         cs.set_result_subtitle(s("12 files in “Quarterly report PNG”"));
         cs.set_phase(s("done"));
-        render(popup.window(), &adapter, 1000, 760, bg, &format!("{out}/popup-done-{theme}.png"));
+        shot("popup-done", bg);
+        cs.set_all_ok(false);
+        cs.set_result_title(s("Converted 2 of 3 files"));
+        cs.set_result_subtitle(s("1 file couldn't be converted"));
+        cs.set_results(ModelRc::new(VecModel::from(vec![
+            ResultItem { name: s("a.png"), path: s("/tmp/a.png"), ok: true, detail: s("") },
+            ResultItem { name: s("b.png"), path: s("/tmp/b.png"), ok: true, detail: s("") },
+            ResultItem { name: s("c.heic"), path: s(""), ok: false, detail: s("The file is damaged.") },
+        ])));
+        shot("popup-done-partial", bg);
 
         cs.set_error_title(s("Couldn't convert “Quarterly report.pdf”"));
         cs.set_error_message(s("This conversion needs LibreOffice, which isn't installed."));
         cs.set_error_action(s("Open Dependencies"));
         cs.set_phase(s("error"));
-        render(popup.window(), &adapter, 1000, 760, bg, &format!("{out}/popup-error-{theme}.png"));
+        shot("popup-error", bg);
 
         cs.set_empty_detail(s("Select files in Files, then press Super+Shift+C — or choose files here."));
-        cs.set_suggestion(s("Use 3 files selected in Files (Nautilus)"));
+        cs.set_suggestion(s("Use 3 files selected in Files"));
         cs.set_phase(s("empty"));
-        render(popup.window(), &adapter, 1000, 760, bg, &format!("{out}/popup-empty-{theme}.png"));
+        shot("popup-empty", bg);
         popup.hide().unwrap();
 
         let settings = SettingsWindow::new().unwrap();

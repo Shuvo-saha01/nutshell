@@ -7,6 +7,8 @@
 //! * [`selection`] — files selected in the file manager, and its integration
 //! * [`autostart`] — start on login
 //! * [`desktop`] — notifications, open/reveal, links, theme, installer hand-off
+//! * [`placement`] — pointer and monitor work area for placing the popup
+//! * [`file_icon`] — the file manager's icon for a file type
 //! * [`single_instance`] — forward requests to the running instance
 //! * [`env`] — environment detection and self-launch command lines
 
@@ -14,6 +16,8 @@ pub mod accel;
 pub mod autostart;
 pub mod desktop;
 pub mod env;
+pub mod file_icon;
+pub mod placement;
 pub mod selection;
 pub mod shortcut;
 pub mod single_instance;

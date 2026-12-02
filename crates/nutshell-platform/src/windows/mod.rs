@@ -3,6 +3,8 @@
 //! open/reveal and system shortcut conflicts.
 
 pub mod explorer;
+pub mod icons;
+pub mod placement;
 pub mod registry;
 pub mod shell;
 pub mod shortcuts;

@@ -1,20 +1,35 @@
-// The shortcut popup: a transparent, maximised overlay with a soft scrim and
-// the conversion panel near the top third of the screen (Spotlight-style).
-// Maximising guarantees centring on Wayland, where apps can't position windows.
+// The shortcut popup: a small frameless, transparent window that holds either
+// the format ring around the file (ring.slint) or, once a format is chosen,
+// the compact panel (options, progress, result). The window is sized to its
+// content; Rust positions it (where the platform allows) so the file stays
+// at `focus-x/focus-y`.
 
-import { Theme, Motion } from "theme.slint";
+import { Theme } from "theme.slint";
 import { ConvertPanel, ConvertState } from "convert.slint";
+import { Ring } from "ring.slint";
 
 export component PopupWindow inherits Window {
     in-out property <bool> appear: false;
-    in property <bool> scrim: true;
-    property <length> dx;
-    property <length> dy;
+    // Set by Rust while the popup is in use. Sizing the window lays out its
+    // text (loading fonts), so a hidden, idle popup stays a 1px stub.
+    in property <bool> active: false;
+    // Room for the cards' shadows inside the window.
+    out property <length> margin: 14px;
+    property <bool> menu: ConvertState.phase == "menu";
 
-    public function focus-search() { panel.focus-search(); }
-    public function reset-position() {
-        dx = 0;
-        dy = 0;
+    // The point that should sit on the file (window coordinates).
+    out property <length> focus-x: menu ? margin + ring.center-x : self.width / 2;
+    out property <length> focus-y: menu ? margin + ring.center-y : self.height / 2;
+    out property <length> window-width: self.width;
+    out property <length> window-height: self.height;
+    callback geometry-changed();
+    property <length> shown-width: active ? self.width : 0px;
+    property <length> shown-height: active ? self.height : 0px;
+    changed shown-width => { root.geometry-changed(); }
+    changed shown-height => { root.geometry-changed(); }
+
+    public function focus-main() {
+        if (menu) { ring.focus-main(); } else { panel.focus-main(); }
     }
 
     title: "Nutshell";
@@ -23,29 +38,28 @@ export component PopupWindow inherits Window {
     always-on-top: true;
     background: transparent;
     default-font-size: Theme.font-md;
+    width: !active ? 1px : (menu ? ring.width : panel.width) + 2 * margin;
+    height: !active ? 1px : (menu ? ring.height : panel.height) + 2 * margin;
 
-    Rectangle {
-        background: root.scrim ? Theme.scrim : transparent;
-        opacity: root.appear ? 1 : 0;
-        animate opacity { duration: 200ms; easing: Motion.ease-out; }
-        TouchArea {
-            clicked => {
-                if (ConvertState.phase != "running") { ConvertState.close(); }
-            }
+    // Clicks between the cards dismiss the popup.
+    TouchArea {
+        clicked => {
+            if (ConvertState.phase != "running") { ConvertState.close(); }
         }
     }
 
-    panel := ConvertPanel {
-        x: (root.width - self.width) / 2 + root.dx;
-        y: max(24px, root.height * 0.18) + root.dy;
+    Rectangle {
         opacity: root.appear ? 1 : 0;
-        transform-scale: root.appear ? 1 : 0.965;
-        transform-origin: { x: self.width / 2, y: 0px };
-        animate opacity { duration: 170ms; easing: Motion.ease-out; }
-        animate transform-scale { duration: 220ms; easing: Motion.ease-out; }
-        dragged-by(x, y) => {
-            root.dx += x;
-            root.dy += y;
+        animate opacity { duration: 110ms; }
+        ring := Ring {
+            x: root.margin;
+            y: root.margin;
+            visible: root.menu;
+        }
+        panel := ConvertPanel {
+            x: root.margin;
+            y: root.margin;
+            visible: !root.menu;
         }
     }
 }

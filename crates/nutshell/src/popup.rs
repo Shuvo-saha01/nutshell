@@ -1,5 +1,10 @@
 //! The conversion popup: what the global shortcut opens.
 //!
+//! A small frameless window: first a ring of up to three format cards around
+//! the selected file plus a "More formats" dropdown; choosing a format either
+//! converts straight away or, when the route has options, shows a compact
+//! options panel. Progress, results and errors use the same panel.
+//!
 //! All state lives here in [`Session`]; the Slint `ConvertState` global only
 //! mirrors it. Conversions run on the shared tokio runtime and report back to
 //! the UI thread through [`crate::app::on_ui`].
@@ -15,6 +20,9 @@ use nutshell_core::conversion::{
 };
 use nutshell_core::formats::{self, Category};
 use nutshell_core::history::{NewEntry, Status};
+use nutshell_core::settings::Settings;
+use nutshell_platform::file_icon::{self, FileIcon};
+use nutshell_platform::placement::{self, Rect, Screen};
 use nutshell_platform::selection::{self, Selection};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use tokio_util::sync::CancellationToken;
@@ -27,6 +35,12 @@ use crate::{Chip, ConvertState, FileItem, FormatRow, ResultItem};
 /// unless the file manager reports it as focused.
 const FRESH_SELECTION_SECS: f64 = 3600.0;
 
+/// Direct format cards around the file; the rest go to "More formats".
+const RING_CARDS: usize = 3;
+
+/// Logical size of the file icon in the middle of the ring.
+const ICON_SIZE: f32 = 44.0;
+
 #[derive(Default)]
 pub struct Session {
     /// Increments on every open; async results for older sessions are dropped.
@@ -35,6 +49,8 @@ pub struct Session {
     /// Common source format, or None for a mixed selection.
     from: Option<String>,
     targets: Vec<TargetInfo>,
+    /// Target ids shown as ring cards, in card order.
+    cards: Vec<&'static str>,
     row_ids: Vec<Option<String>>,
     row_available: Vec<bool>,
     selected: Option<String>,
@@ -44,6 +60,11 @@ pub struct Session {
     pub job: Option<CancellationToken>,
     last_request: Option<Request>,
     results: Vec<ItemResult>,
+    /// Pointer/monitor when the popup opened (None where the compositor
+    /// places windows), and the selected icon's rectangle if known.
+    screen: Option<Screen>,
+    screen_known: bool,
+    anchor: Option<Rect>,
 }
 
 fn s(v: impl Into<SharedString>) -> SharedString {
@@ -69,12 +90,8 @@ const CATEGORY_ORDER: [Category; 5] =
 pub fn wire(app: &Rc<App>) {
     let cs = app.popup.global::<ConvertState>();
 
-    cs.on_search_edited(|text| {
-        on_ui_now(move |app| {
-            app.popup.global::<ConvertState>().set_picker_open(true);
-            rebuild_rows(app, &text, true);
-        })
-    });
+    // The dropdown opens and closes itself (ring.slint); this only filters.
+    cs.on_search_edited(|text| on_ui_now(move |app| rebuild_rows(app, &text, true)));
     cs.on_next_index(|cur, dir| crate::app::with_app(|app| next_index(&app.session.borrow(), cur, dir)).unwrap_or(-1));
     cs.on_choose(|id| on_ui_now(move |app| choose(app, &id)));
     cs.on_convert(|| on_ui_now(convert));
@@ -90,17 +107,7 @@ pub fn wire(app: &Rc<App>) {
     cs.on_open_result(|path| {
         nutshell_platform::desktop::open(Path::new(path.as_str()));
     });
-    cs.on_convert_another(|| {
-        on_ui_now(|app| {
-            app.session.borrow_mut().selected = None;
-            let cs = app.popup.global::<ConvertState>();
-            cs.set_phase(s("ready"));
-            refresh_selection(app);
-            cs.set_picker_open(true);
-            cs.set_active_index(next_index(&app.session.borrow(), -1, 1));
-            app.popup.invoke_focus_search();
-        })
-    });
+    cs.on_convert_another(|| on_ui_now(show_menu));
     cs.on_retry(|| {
         on_ui_now(|app| {
             let req = app.session.borrow().last_request.clone();
@@ -110,7 +117,15 @@ pub fn wire(app: &Rc<App>) {
             }
         })
     });
-    cs.on_back(|| on_ui_now(|app| app.popup.global::<ConvertState>().set_phase(s("ready"))));
+    cs.on_back(|| {
+        on_ui_now(|app| {
+            if app.session.borrow().files.is_empty() {
+                hide(app);
+            } else {
+                show_menu(app);
+            }
+        })
+    });
     cs.on_close(|| on_ui_now(hide));
     cs.on_choose_files(|| on_ui_now(choose_files));
     cs.on_use_suggestion(|| {
@@ -137,6 +152,7 @@ pub fn wire(app: &Rc<App>) {
         on_ui_now(hide);
         slint::CloseRequestResponse::KeepWindowShown
     });
+    app.popup.on_geometry_changed(|| on_ui_now(place_window));
 }
 
 /// Defer to the event loop so callbacks never re-enter a borrowed session.
@@ -160,7 +176,7 @@ pub fn open_from_selection(app: &Rc<App>, token: &str) {
     log::info!("selection: {sel:?}");
     match sel {
         Some(sel) if sel.focused && !sel.files.is_empty() && sel.age_secs < FRESH_SELECTION_SECS * 24.0 => {
-            open_files(app, sel.files, token);
+            open_files_at(app, sel.files, sel.anchor, token);
         }
         other => open_empty(app, other.filter(|s| !s.files.is_empty() && s.age_secs < FRESH_SELECTION_SECS), token),
     }
@@ -184,6 +200,7 @@ pub fn open_empty(app: &Rc<App>, suggestion: Option<Selection>, token: &str) {
         let mut ses = app.session.borrow_mut();
         ses.serial += 1;
         ses.files.clear();
+        ses.anchor = None;
         ses.suggestion = suggestion;
     }
     present(app, token);
@@ -200,6 +217,12 @@ fn empty_detail(app: &Rc<App>, shortcut: &str) -> String {
 }
 
 pub fn open_files(app: &Rc<App>, paths: Vec<PathBuf>, token: &str) {
+    open_files_at(app, paths, None, token);
+}
+
+/// Open the ring for `paths`; `anchor` is the selected icon's screen
+/// rectangle when the file manager reported one.
+pub fn open_files_at(app: &Rc<App>, paths: Vec<PathBuf>, anchor: Option<Rect>, token: &str) {
     if app.session.borrow().job.is_some() {
         present(app, token);
         return;
@@ -247,25 +270,20 @@ pub fn open_files(app: &Rc<App>, paths: Vec<PathBuf>, token: &str) {
     let targets = common_targets(&formats_in);
     let from = (formats_in.len() == 1).then(|| formats_in[0].clone());
 
-    let settings = app.settings.borrow().clone();
-    let preselect = from
-        .as_ref()
-        .filter(|_| settings.remember_last_format)
-        .and_then(|f| settings.last_format.get(f).cloned())
-        .filter(|id| targets.iter().any(|t| t.id == id && t.available));
-
     let serial = {
         let mut ses = app.session.borrow_mut();
         ses.serial += 1;
         ses.files = good.clone();
         ses.from = from.clone();
         ses.targets = targets;
-        ses.selected = preselect.clone();
+        ses.selected = None;
         ses.sheets.clear();
         ses.page_count = None;
         ses.suggestion = None;
         ses.last_request = None;
         ses.results.clear();
+        // An icon anchor only makes sense for exactly the file it belongs to.
+        ses.anchor = anchor.filter(|_| paths.len() == 1 && good.len() == 1);
         ses.serial
     };
 
@@ -288,58 +306,45 @@ pub fn open_files(app: &Rc<App>, paths: Vec<PathBuf>, token: &str) {
     if good.len() == 1 {
         let f = &good[0];
         let fmt = f.format.as_deref().and_then(formats::by_id);
-        cs.set_files_title(s(middle_truncate(&f.name, 56)));
+        cs.set_files_title(s(middle_truncate(&f.name, 48)));
         cs.set_files_subtitle(s(format!(
             "{} · {} · {}",
             fmt.map(|x| x.description).unwrap_or("File"),
             format_bytes(f.size),
             f.path.parent().map(tildify).unwrap_or_default()
         )));
+        cs.set_center_title(s(middle_truncate(&f.name, 15)));
+        cs.set_center_detail(s(format!("{} · {}", fmt.map(|x| x.label).unwrap_or("File"), format_bytes(f.size))));
     } else {
         let total: u64 = good.iter().map(|f| f.size).sum();
         let kinds: Vec<String> = formats_in.iter().map(|f| f.to_uppercase()).collect();
+        let kinds_short = format!("{}{}", kinds.iter().take(3).cloned().collect::<Vec<_>>().join(", "), if kinds.len() > 3 { "…" } else { "" });
         cs.set_files_title(s(plural(good.len(), "file", "files")));
-        cs.set_files_subtitle(s(format!(
-            "{}{} · {}",
-            kinds.iter().take(4).cloned().collect::<Vec<_>>().join(", "),
-            if kinds.len() > 4 { "…" } else { "" },
-            format_bytes(total)
-        )));
+        cs.set_files_subtitle(s(format!("{kinds_short} · {}", format_bytes(total))));
+        cs.set_center_title(s(plural(good.len(), "file", "files")));
+        cs.set_center_detail(s(kinds_short));
     }
     let mut warnings = vec![];
     if let Some(m) = good.iter().find(|f| f.mismatch) {
         warnings.push(format!(
-            "“{}” is named .{} but is really a {} file — it will be treated as {}.",
-            middle_truncate(&m.name, 36),
-            m.declared.clone().unwrap_or_default(),
-            m.format.clone().unwrap_or_default().to_uppercase(),
+            "“{}” is really a {} file.",
+            middle_truncate(&m.name, 28),
             m.format.clone().unwrap_or_default().to_uppercase()
         ));
     }
     if !bad.is_empty() {
         warnings.push(format!(
             "Skipping {}: {}",
-            if bad.len() == 1 { format!("“{}”", middle_truncate(&bad[0].name, 36)) } else { plural(bad.len(), "file", "files") },
+            if bad.len() == 1 { format!("“{}”", middle_truncate(&bad[0].name, 28)) } else { plural(bad.len(), "file", "files") },
             bad[0].error.clone().unwrap_or_else(|| "unsupported format".into())
         ));
     }
     cs.set_warning(s(warnings.join("\n")));
 
-    let (popular, available_count, any_target) = {
+    let (available_count, any_target) = {
         let ses = app.session.borrow();
-        let pop: Vec<Chip> = from
-            .as_deref()
-            .map(conversion::registry::popular_for)
-            .unwrap_or(&[])
-            .iter()
-            .filter_map(|id| ses.targets.iter().find(|t| t.id == *id && t.available))
-            .take(5)
-            .map(|t| Chip { id: s(t.id), label: s(t.label) })
-            .collect();
-        (pop, ses.targets.iter().filter(|t| t.available).count(), !ses.targets.is_empty())
+        (ses.targets.iter().filter(|t| t.available).count(), !ses.targets.is_empty())
     };
-    cs.set_popular(ModelRc::new(VecModel::from(popular)));
-    cs.set_available_count(available_count as i32);
     cs.set_no_targets(s(if !any_target {
         if from.is_none() {
             "These files have no output format in common. Convert them separately.".to_string()
@@ -347,19 +352,14 @@ pub fn open_files(app: &Rc<App>, paths: Vec<PathBuf>, token: &str) {
             "Nutshell has no conversions for this format yet.".to_string()
         }
     } else if available_count == 0 {
-        "Every conversion for this file needs a tool that isn't installed. See Settings → Dependencies.".to_string()
+        "Every conversion here needs a tool that isn't installed. See Settings → Dependencies.".to_string()
     } else {
         String::new()
     }));
 
-    cs.set_search(s(""));
-    rebuild_rows(app, "", false);
-    cs.set_phase(s("ready"));
-    cs.set_picker_open(preselect.is_none() && available_count > 0);
-    if preselect.is_none() {
-        cs.set_active_index(next_index(&app.session.borrow(), -1, 1));
-    }
-    refresh_selection(app);
+    ensure_screen(app);
+    load_file_icon(app, &good, from.as_deref());
+    show_menu(app);
     present(app, token);
 
     // Slow probes (sheet names, page counts) off the UI thread.
@@ -368,6 +368,85 @@ pub fn open_files(app: &Rc<App>, paths: Vec<PathBuf>, token: &str) {
         let fmt = good[0].format.clone().unwrap_or_default();
         load_details(app, serial, path, fmt);
     }
+}
+
+/// Ring order: the format last used for this source (if remembered), then
+/// recently used formats, then the registry's popular list for the source,
+/// then registry order. Only available targets.
+fn ring_order<'a>(targets: &'a [TargetInfo], from: Option<&str>, settings: &Settings) -> Vec<&'a TargetInfo> {
+    let mut order: Vec<&TargetInfo> = vec![];
+    let mut push = |id: &str| {
+        if let Some(t) = targets.iter().find(|t| t.id == id && t.available) {
+            if !order.iter().any(|o| o.id == t.id) {
+                order.push(t);
+            }
+        }
+    };
+    if settings.remember_last_format {
+        if let Some(last) = from.and_then(|f| settings.last_format.get(f)) {
+            push(last);
+        }
+    }
+    for id in &settings.recent_formats {
+        push(id);
+    }
+    for id in from.map(conversion::registry::popular_for).unwrap_or(&[]) {
+        push(id);
+    }
+    for t in targets {
+        push(t.id);
+    }
+    order
+}
+
+/// (Re)build the ring for the current files and switch to it.
+fn show_menu(app: &Rc<App>) {
+    let cs = app.popup.global::<ConvertState>();
+    let settings = app.settings.borrow().clone();
+    let cards: Vec<Chip> = {
+        let mut ses = app.session.borrow_mut();
+        let order = ring_order(&ses.targets, ses.from.as_deref(), &settings);
+        let cards: Vec<&'static str> = order.iter().take(RING_CARDS).map(|t| t.id).collect();
+        let chips = cards
+            .iter()
+            .filter_map(|id| ses.targets.iter().find(|t| t.id == *id))
+            .map(|t| Chip { id: s(t.id), label: s(t.label), note: s(t.note.unwrap_or("")) })
+            .collect();
+        ses.cards = cards;
+        ses.selected = None;
+        chips
+    };
+    let more = {
+        let ses = app.session.borrow();
+        ses.targets.iter().filter(|t| !ses.cards.contains(&t.id)).count()
+    };
+    let n = cards.len() as i32;
+    cs.set_cards(ModelRc::new(VecModel::from(cards)));
+    cs.set_more_count(more as i32);
+    cs.set_focus_slot(if n > 0 || more > 0 { 0 } else { -1 });
+    cs.set_hover_slot(-1);
+    cs.set_search(s(""));
+    cs.set_picker_open(false);
+    rebuild_rows(app, "", false);
+    refresh_selection(app);
+    cs.set_phase(s("menu"));
+    app.popup.invoke_focus_main();
+}
+
+/// The file manager's icon for the file type, at its display size.
+fn load_file_icon(app: &Rc<App>, files: &[FileInfo], from: Option<&str>) {
+    let cs = app.popup.global::<ConvertState>();
+    let mime = from.and_then(formats::by_id).map(|f| f.mime);
+    let px = (ICON_SIZE * scale_for(app).max(1.0)).round() as u32;
+    let image = mime.and_then(|m| file_icon::file_icon(&files[0].path, m, px)).and_then(|icon| match icon {
+        FileIcon::Path(p) => slint::Image::load_from_path(&p).ok(),
+        FileIcon::Rgba { width, height, pixels } => {
+            let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&pixels, width, height);
+            Some(slint::Image::from_rgba8(buf))
+        }
+    });
+    cs.set_has_file_icon(image.is_some());
+    cs.set_file_icon(image.unwrap_or_default());
 }
 
 fn common_targets(formats_in: &[String]) -> Vec<TargetInfo> {
@@ -482,8 +561,9 @@ fn item(t: &TargetInfo, recent: bool) -> FormatRow {
     }
 }
 
+/// Rows of the "More formats" dropdown: every target not already on a card,
+/// grouped by category; when searching, every matching target.
 fn rebuild_rows(app: &Rc<App>, query: &str, from_search: bool) {
-    let recent_ids = app.settings.borrow().recent_formats.clone();
     let mut ses = app.session.borrow_mut();
     let mut rows: Vec<FormatRow> = vec![];
     if !query.trim().is_empty() {
@@ -499,17 +579,8 @@ fn rebuild_rows(app: &Rc<App>, query: &str, from_search: bool) {
         scored.sort_by(|a, b| b.1.available.cmp(&a.1.available).then(b.0.cmp(&a.0)).then(a.1.label.cmp(b.1.label)));
         rows.extend(scored.into_iter().map(|(_, t)| item(t, false)));
     } else {
-        let recent: Vec<&TargetInfo> = recent_ids
-            .iter()
-            .filter_map(|id| ses.targets.iter().find(|t| t.id == id && t.available))
-            .take(3)
-            .collect();
-        if !recent.is_empty() {
-            rows.push(header("Recent"));
-            rows.extend(recent.into_iter().map(|t| item(t, true)));
-        }
         for cat in CATEGORY_ORDER {
-            let mut in_cat: Vec<&TargetInfo> = ses.targets.iter().filter(|t| t.category == cat).collect();
+            let mut in_cat: Vec<&TargetInfo> = ses.targets.iter().filter(|t| t.category == cat && !ses.cards.contains(&t.id)).collect();
             if in_cat.is_empty() {
                 continue;
             }
@@ -520,30 +591,12 @@ fn rebuild_rows(app: &Rc<App>, query: &str, from_search: bool) {
     }
     ses.row_ids = rows.iter().map(|r| (!r.header).then(|| r.id.to_string())).collect();
     ses.row_available = rows.iter().map(|r| !r.header && r.available).collect();
-    let selected = ses.selected.clone();
-    let row_ids = ses.row_ids.clone();
     drop(ses);
 
     let cs = app.popup.global::<ConvertState>();
     cs.set_rows(ModelRc::new(VecModel::from(rows)));
-    let ses = app.session.borrow();
-    let active = if from_search && !query.trim().is_empty() {
-        next_index(&ses, -1, 1)
-    } else {
-        // highlight the current choice (not its "Recent" duplicate) if any
-        selected
-            .and_then(|id| {
-                let n = row_ids.iter().filter(|r| r.as_deref() == Some(id.as_str())).count();
-                row_ids
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, r)| r.as_deref() == Some(id.as_str()))
-                    .nth(if n > 1 { 1 } else { 0 })
-                    .map(|(i, _)| i as i32)
-            })
-            .unwrap_or_else(|| next_index(&ses, -1, 1))
-    };
-    cs.set_active_index(active);
+    let _ = from_search;
+    cs.set_active_index(next_index(&app.session.borrow(), -1, 1));
 }
 
 /// Next selectable row from `cur` moving `dir` rows (±1 wraps, larger jumps clamp).
@@ -564,9 +617,11 @@ fn next_index(ses: &Session, cur: i32, dir: i32) -> i32 {
     sel[next as usize]
 }
 
+/// A format was picked from the ring or the dropdown: convert right away,
+/// unless the route has options to set or would replace existing files.
 fn choose(app: &Rc<App>, id: &str) {
     let ok = app.session.borrow().targets.iter().any(|t| t.id == id && t.available);
-    if !ok {
+    if !ok || app.session.borrow().job.is_some() {
         return;
     }
     app.session.borrow_mut().selected = Some(id.to_string());
@@ -577,7 +632,26 @@ fn choose(app: &Rc<App>, id: &str) {
         rebuild_rows(app, "", false);
     }
     refresh_selection(app);
-    app.popup.invoke_focus_search();
+    if needs_options(app) {
+        cs.set_phase(s("ready"));
+        app.popup.invoke_focus_main();
+    } else {
+        convert(app);
+    }
+}
+
+/// The options panel is shown when the chosen route has settings, or when
+/// converting would overwrite existing files (so the warning is seen).
+fn needs_options(app: &Rc<App>) -> bool {
+    let cs = app.popup.global::<ConvertState>();
+    let overwrite = app.settings.borrow().collision == conversion::output::Collision::Overwrite;
+    cs.get_show_sheet()
+        || cs.get_show_pages()
+        || cs.get_show_dpi()
+        || cs.get_show_quality()
+        || cs.get_show_layout()
+        || cs.get_show_combine()
+        || (overwrite && !cs.get_conflict().is_empty())
 }
 
 /// Push everything that depends on the selected target into the UI.
@@ -586,18 +660,8 @@ fn refresh_selection(app: &Rc<App>) {
     let settings = app.settings.borrow().clone();
     let ses = app.session.borrow();
     let target = ses.selected.as_ref().and_then(|id| ses.targets.iter().find(|t| t.id == id)).cloned();
-    match &target {
-        Some(t) => {
-            cs.set_selected_id(s(t.id));
-            cs.set_selected_label(s(t.label));
-            cs.set_selected_description(s(t.description));
-        }
-        None => {
-            cs.set_selected_id(s(""));
-            cs.set_selected_label(s(""));
-            cs.set_selected_description(s(""));
-        }
-    }
+    cs.set_selected_id(s(target.as_ref().map(|t| t.id).unwrap_or("")));
+    cs.set_selected_label(s(target.as_ref().map(|t| t.label).unwrap_or("")));
     let has = |o: RouteOption| target.as_ref().is_some_and(|t| t.options.contains(&o));
     let single = ses.files.len() == 1;
 
@@ -760,7 +824,7 @@ fn run(app: &Rc<App>, req: Request) {
     cs.set_progress(0.0);
     cs.set_progress_known(false);
     cs.set_phase(s("running"));
-    app.popup.invoke_focus_search();
+    app.popup.invoke_focus_main();
 
     let cancel = CancellationToken::new();
     let serial = {
@@ -865,8 +929,13 @@ fn finish(app: &Rc<App>, serial: u64, req: Request, results: Vec<ItemResult>) {
     app.session.borrow_mut().results = results.clone();
 
     if cancelled && ok.is_empty() && failed.is_empty() {
-        cs.set_phase(s("ready"));
-        app.popup.invoke_focus_search();
+        // Back to where the conversion was started from.
+        if needs_options(app) {
+            cs.set_phase(s("ready"));
+            app.popup.invoke_focus_main();
+        } else {
+            show_menu(app);
+        }
         if !visible {
             crate::app::maybe_quit(app);
         }
@@ -949,7 +1018,7 @@ fn finish(app: &Rc<App>, serial: u64, req: Request, results: Vec<ItemResult>) {
         .collect();
     cs.set_results(ModelRc::new(VecModel::from(rows)));
     cs.set_phase(s("done"));
-    app.popup.invoke_focus_search();
+    app.popup.invoke_focus_main();
 
     if !visible {
         let target = ok[0].folder.clone().or_else(|| ok[0].outputs.first().cloned());
@@ -1008,18 +1077,87 @@ pub fn present(app: &Rc<App>, token: &str) {
     let popup = &app.popup;
     let first_show = !popup.window().is_visible();
     if first_show {
+        popup.set_active(true);
         reset_options_if_idle(app);
-        popup.invoke_reset_position();
         popup.set_appear(false);
+        ensure_screen(app);
+        apply_anchor(app);
+        place_window(app);
     }
-    crate::app::show_window(popup.window(), token, true);
-    popup.invoke_focus_search();
+    crate::app::show_window(popup.window(), token, false);
+    trace_first_frame(popup.window());
+    if first_show {
+        // The real scale factor is known once the window exists.
+        apply_anchor(app);
+        place_window(app);
+    }
+    popup.invoke_focus_main();
     let weak = popup.as_weak();
     slint::Timer::single_shot(Duration::from_millis(16), move || {
         if let Some(p) = weak.upgrade() {
             p.set_appear(true);
         }
     });
+}
+
+/// Ask once per opening where the pointer is and what the monitor looks
+/// like (None on Wayland, where the compositor places the window).
+fn ensure_screen(app: &Rc<App>) {
+    if app.popup.window().is_visible() || app.session.borrow().screen_known {
+        return;
+    }
+    let screen = placement::screen();
+    let mut ses = app.session.borrow_mut();
+    ses.screen = screen;
+    ses.screen_known = true;
+    if screen.is_none() {
+        ses.anchor = None;
+    }
+}
+
+fn scale_for(app: &Rc<App>) -> f32 {
+    let w = app.popup.window();
+    if w.is_visible() {
+        w.scale_factor()
+    } else {
+        app.session.borrow().screen.and_then(|sc| sc.scale).unwrap_or_else(|| w.scale_factor())
+    }
+    .max(0.5)
+}
+
+/// Leave the middle of the ring open over the file manager's own icon.
+fn apply_anchor(app: &Rc<App>) {
+    let cs = app.popup.global::<ConvertState>();
+    let anchor = app.session.borrow().anchor;
+    let scale = scale_for(app);
+    cs.set_anchored(anchor.is_some());
+    if let Some(r) = anchor {
+        cs.set_anchor_width(r.w as f32 / scale);
+        cs.set_anchor_height(r.h as f32 / scale);
+    }
+}
+
+/// Put the window so the file (icon, or else the pointer) sits at the ring's
+/// centre, inside the usable area of that monitor. Where the platform owns
+/// window placement (Wayland) there is no screen info and nothing to do.
+fn place_window(app: &Rc<App>) {
+    let (screen, anchor) = {
+        let ses = app.session.borrow();
+        (ses.screen, ses.anchor)
+    };
+    let Some(screen) = screen else { return };
+    let popup = &app.popup;
+    let scale = scale_for(app);
+    let target = anchor.map(|r| r.center()).unwrap_or(screen.pointer);
+    let px = |v: f32| (v * scale).round() as i32;
+    let pos = placement::place(
+        target,
+        (px(popup.get_focus_x()), px(popup.get_focus_y())),
+        (px(popup.get_window_width()), px(popup.get_window_height())),
+        &screen.work,
+    );
+    log::debug!("popup at {pos:?}: target {target:?}, scale {scale}, work {:?}, anchored {}", screen.work, anchor.is_some());
+    popup.window().set_position(slint::PhysicalPosition::new(pos.0, pos.1));
 }
 
 fn reset_options_if_idle(app: &Rc<App>) {
@@ -1042,14 +1180,68 @@ pub fn hide(app: &Rc<App>) {
     popup.set_appear(false);
     let weak = popup.as_weak();
     // let the fade-out play before unmapping
-    slint::Timer::single_shot(Duration::from_millis(130), move || {
+    slint::Timer::single_shot(Duration::from_millis(110), move || {
         if let Some(p) = weak.upgrade() {
             if !p.get_appear() {
                 let _ = p.hide();
-                crate::app::with_app(crate::app::maybe_quit);
+                crate::app::with_app(|app| {
+                    app.session.borrow_mut().screen_known = false;
+                    release(app);
+                    crate::app::maybe_quit(app);
+                });
             }
         }
     });
+}
+
+/// Drop what only the visible popup needs (icon, lists, results). The
+/// window itself is destroyed by hide(); everything is rebuilt on open.
+fn release(app: &Rc<App>) {
+    if app.session.borrow().job.is_some() || app.popup.window().is_visible() {
+        return;
+    }
+    app.popup.set_active(false);
+    let cs = app.popup.global::<ConvertState>();
+    cs.set_file_icon(slint::Image::default());
+    cs.set_has_file_icon(false);
+    cs.set_files(ModelRc::default());
+    cs.set_cards(ModelRc::default());
+    cs.set_rows(ModelRc::default());
+    cs.set_results(ModelRc::default());
+    cs.set_sheets(ModelRc::default());
+    let mut ses = app.session.borrow_mut();
+    ses.serial += 1; // late async results for this session are dropped
+    ses.files.clear();
+    ses.targets.clear();
+    ses.cards.clear();
+    ses.row_ids.clear();
+    ses.row_available.clear();
+    ses.sheets.clear();
+    ses.results.clear();
+    ses.suggestion = None;
+    ses.screen = None;
+    ses.screen_known = false;
+    ses.anchor = None;
+}
+
+/// Measurement aid: with NUTSHELL_TRACE set, print the wall-clock time of the
+/// first frame rendered after each show (compare with when the shortcut ran).
+pub fn trace_first_frame(w: &slint::Window) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static INSTALLED: AtomicBool = AtomicBool::new(false);
+    static PENDING: AtomicBool = AtomicBool::new(false);
+    if std::env::var_os("NUTSHELL_TRACE").is_none() {
+        return;
+    }
+    PENDING.store(true, Ordering::SeqCst);
+    if !INSTALLED.swap(true, Ordering::SeqCst) {
+        let _ = w.set_rendering_notifier(|state, _| {
+            if matches!(state, slint::RenderingState::AfterRendering) && PENDING.swap(false, Ordering::SeqCst) {
+                let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+                eprintln!("NUTSHELL_FRAME {:.6}", t.as_secs_f64());
+            }
+        });
+    }
 }
 
 pub fn job_running(app: &Rc<App>) -> bool {
@@ -1093,6 +1285,37 @@ mod tests {
         assert_eq!(next_index(&s, 1, -1), 4); // wraps backwards
         assert_eq!(next_index(&s, 1, 8), 4); // page jump clamps
         assert_eq!(next_index(&session(&[false, false]), -1, 1), -1);
+    }
+
+    fn ids(v: Vec<&TargetInfo>) -> Vec<&'static str> {
+        v.into_iter().map(|t| t.id).collect()
+    }
+
+    #[test]
+    fn ring_order_follows_last_recent_then_popular() {
+        let mut targets = conversion::targets("png");
+        targets.iter_mut().for_each(|t| t.available = true);
+        let mut st = Settings::default();
+        // nothing remembered: the registry's popular list for PNG
+        let order = ids(ring_order(&targets, Some("png"), &st));
+        assert_eq!(&order[..3], &["jpg", "webp", "pdf"]);
+        assert_eq!(order.len(), targets.len(), "every target appears once");
+        // last format for PNG first, then recently used ones
+        st.last_format.insert("png".into(), "bmp".into());
+        st.recent_formats = vec!["gif".into(), "bmp".into(), "mp3".into()];
+        assert_eq!(&ids(ring_order(&targets, Some("png"), &st))[..3], &["bmp", "gif", "jpg"]);
+        // "remember last format" off: recents still lead, but not the per-type choice
+        st.remember_last_format = false;
+        assert_eq!(&ids(ring_order(&targets, Some("png"), &st))[..2], &["gif", "bmp"]);
+    }
+
+    #[test]
+    fn ring_order_skips_unavailable_targets() {
+        let mut targets = conversion::targets("png");
+        targets.iter_mut().for_each(|t| t.available = t.id != "jpg");
+        let order = ids(ring_order(&targets, Some("png"), &Settings::default()));
+        assert!(!order.contains(&"jpg"));
+        assert_eq!(order[0], "webp");
     }
 
     #[test]

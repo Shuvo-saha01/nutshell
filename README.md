@@ -33,15 +33,20 @@ _Screenshots coming soon._
   (Nautilus); elsewhere it opens a file picker. Also available as
   _Convert with Nutshell…_ in the Files context menu and as an _Open With_
   application for every supported type.
-- **216 conversion routes** between 35 formats (table below). Popular targets
-  are offered first, and the last format you chose for a type is remembered.
+- **A small menu around the file** — up to three formats appear as cards
+  around the selected file (the last one you chose for that type first); every
+  other format is under _More formats_, which you can also search by typing.
+  Arrow keys, <kbd>1</kbd>–<kbd>3</kbd>, <kbd>Enter</kbd> and <kbd>Esc</kbd>
+  work throughout.
+- **216 conversion routes** between 35 formats (table below).
 - **Batch conversion** of many files at once; several images can be combined
   into one PDF.
 - **Options where they matter** — page range and resolution when rendering
   PDF/slides to images, JPG/WebP quality, page size and layout for
   image → PDF, worksheet choice for spreadsheet → CSV.
-- **Honest about quality** — lossy conversions and known limitations (e.g.
-  "PDF → DOCX may not keep complex layouts") are shown before you convert.
+- **Honest about quality** — known limitations (e.g. "PDF → DOCX may not keep
+  complex layouts") are shown under the focused card, and in the options,
+  before you convert.
 - **Content-based detection** — a mislabelled file is converted as what it
   really is; damaged files fail with a clear message instead of garbage output.
 - **Never overwrites** — output goes next to the original (or a folder you
@@ -295,6 +300,14 @@ appears in Settings → Keyboard → Custom Shortcuts as "Nutshell — convert
 selected files"). The desktop listens for the key on both Wayland and X11 and
 runs `nutshell --invoke`, which hands the request to the running Nutshell
 (or starts it). Nutshell need not be running for the shortcut to work.
+
+**Where the menu appears.** On X11 and Windows the menu opens around the
+mouse pointer — or, for a single file selected on the Windows desktop, around
+that file's icon — and is kept inside the usable area of that monitor. Wayland
+doesn't let applications position their windows, so there the compositor
+places it (GNOME centres it on the current monitor when _Center new windows_
+is enabled in GNOME Tweaks or your distribution's settings). GNOME Files doesn't expose where an
+icon is drawn, so the menu shows the file's icon and name in its middle.
 
 **Other Wayland compositors.** There is no standard way for an app to
 register a global shortcut, so Settings → Shortcut shows the command to bind

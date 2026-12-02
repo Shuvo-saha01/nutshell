@@ -4,6 +4,27 @@ All notable changes to Nutshell are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- The shortcut now opens a small menu around the selected file instead of a
+  full-screen panel: up to three format cards (last used and popular formats
+  first) with the rest under "More formats", which can be searched by typing.
+  Arrow keys, 1–3, Enter and Esc work throughout. Routes with options, or
+  that would replace existing files, show a compact options panel; others
+  convert straight away. Known limitations are shown under the focused card.
+- On X11 and Windows the menu opens at the pointer — or around the icon of a
+  single file selected on the Windows desktop — and stays inside the usable
+  area of that monitor. On Wayland the compositor places it.
+- The middle of the menu shows the file manager's icon for the file type.
+- New app icon (window, tray, launcher, Windows executable and installer).
+- Quieter white-and-red look throughout: white surfaces, fine warm-grey
+  borders, one deep red accent for primary actions, selection and focus.
+
+### Performance
+- Opening the popup is faster (first frame ≈390 ms vs ≈630 ms on the test
+  machine) and uses less memory while shown; idle memory is unchanged.
+
 ## [1.0.0] - 2026-12-01
 
 First stable release, rewritten as a native Rust application (Slint UI) — no

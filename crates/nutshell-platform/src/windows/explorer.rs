@@ -9,11 +9,12 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use windows::core::{w, Interface, PWSTR};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IDispatch, CLSCTX_LOCAL_SERVER};
 use windows::Win32::System::Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_I4};
 use windows::Win32::UI::Shell::{
-    IFolderView, IPersistFolder2, IShellBrowser, IShellItemArray, IShellWindows, IUnknown_QueryService,
+    IFolderView, IFolderView2, IPersistFolder2, IShellBrowser, IShellItemArray, IShellWindows, IUnknown_QueryService,
     IWebBrowserApp, SHGetNameFromIDList, ShellWindows, CSIDL_DESKTOP, SID_STopLevelBrowser, SIGDN_FILESYSPATH,
     SVGIO_SELECTION, SWC_DESKTOP, SWFO_NEEDDISPATCH,
 };
@@ -21,6 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GetClassNameW, GetForegroundWindow, GetTopWindow, GetWindow, GW_HWNDNEXT,
 };
 
+use crate::placement::Rect;
 use crate::selection::{Selection, SelectionProvider};
 
 pub struct Explorer;
@@ -74,8 +76,34 @@ fn take_pwstr(p: PWSTR) -> Option<String> {
     }
 }
 
+/// Screen rectangle of the single selected item on the desktop. The desktop
+/// is a classic list view, where item positions are stable and meaningful;
+/// Explorer windows (details/tiles, scrolled, virtualised) are not trusted.
+fn desktop_anchor(browser: &IShellBrowser, view: &IFolderView) -> Option<Rect> {
+    // SAFETY: COM/user32 calls on live interfaces and windows; the item
+    // ID list we get is freed.
+    unsafe {
+        if view.ItemCount(SVGIO_SELECTION).ok()? != 1 {
+            return None;
+        }
+        let index = view.cast::<IFolderView2>().ok()?.GetSelectedItem(-1).ok()?;
+        let pidl = view.Item(index).ok()?;
+        let pos = view.GetItemPosition(pidl);
+        CoTaskMemFree(Some(pidl as *const _));
+        let mut pt = pos.ok()?;
+        let mut cell = POINT::default();
+        view.GetSpacing(&mut cell).ok()?;
+        let defview = browser.QueryActiveShellView().ok()?.GetWindow().ok()?;
+        let list = FindWindowExW(Some(defview), None, w!("SysListView32"), None).ok()?;
+        if !ClientToScreen(list, &mut pt).as_bool() || cell.x <= 0 || cell.y <= 0 {
+            return None;
+        }
+        Some(Rect { x: pt.x, y: pt.y, w: cell.x, h: cell.y })
+    }
+}
+
 /// Selection and folder of one Explorer view.
-fn read_view(browser: &IShellBrowser, focused: bool) -> Option<Selection> {
+fn read_view(browser: &IShellBrowser, focused: bool, desktop: bool) -> Option<Selection> {
     // SAFETY: COM calls on live interfaces; returned memory is freed.
     unsafe {
         let view: IFolderView = browser.QueryActiveShellView().ok()?.cast().ok()?;
@@ -99,8 +127,9 @@ fn read_view(browser: &IShellBrowser, focused: bool) -> Option<Selection> {
                 }
             }
         }
+        let anchor = if desktop && files.len() == 1 { desktop_anchor(browser, &view) } else { None };
         // Explorer reports no change time; the selection is as of now.
-        Some(Selection { source: "File Explorer", files, folder: folder.filter(|f| f.is_dir()), focused, age_secs: 0.0 })
+        Some(Selection { source: "File Explorer", files, folder: folder.filter(|f| f.is_dir()), focused, age_secs: 0.0, anchor })
     }
 }
 
@@ -137,7 +166,7 @@ fn current_selection() -> Option<Selection> {
         let foreground = GetForegroundWindow();
         let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER).ok()?;
         if is_desktop(foreground) {
-            return read_view(&desktop_browser(&windows)?, true);
+            return read_view(&desktop_browser(&windows)?, true, true);
         }
 
         // (top-level window, browser of its visible tab)
@@ -158,10 +187,10 @@ fn current_selection() -> Option<Selection> {
         }
 
         if let Some((_, b)) = candidates.iter().find(|(top, _)| *top == foreground) {
-            return read_view(b, true);
+            return read_view(b, true, false);
         }
         let front = z_order().into_iter().find_map(|h| candidates.iter().find(|(top, _)| *top == h))?;
-        read_view(&front.1, false)
+        read_view(&front.1, false, false)
     }
 }
 

@@ -18,14 +18,14 @@ export component Button inherits Rectangle {
     in property <bool> has-icon: false;
     in property <ButtonKind> kind: ButtonKind.secondary;
     in property <bool> enabled: true;
-    in property <length> h: 32px;
+    in property <length> h: 30px;
     in property <string> shortcut-hint;
     callback clicked;
 
     forward-focus: fs;
     height: h;
     min-width: lay.preferred-width;
-    border-radius: Theme.radius-sm + 1px;
+    border-radius: Theme.radius-sm;
     opacity: enabled ? 1 : 0.45;
     accessible-role: button;
     accessible-label: text;
@@ -77,7 +77,7 @@ export component Button inherits Rectangle {
             height: 18px;
             width: hint.preferred-width + 10px;
             border-radius: 4px;
-            background: root.kind == ButtonKind.primary ? #00000018 : Theme.panel-2;
+            background: root.kind == ButtonKind.primary ? #ffffff26 : Theme.panel-2;
             hint := Text {
                 text: root.shortcut-hint;
                 color: root.fg;
@@ -257,10 +257,7 @@ export component Segmented inherits Rectangle {
         border-radius: Theme.radius-sm;
         background: Theme.raised;
         border-width: 1px;
-        border-color: Theme.line;
-        drop-shadow-blur: 2px;
-        drop-shadow-color: #00000014;
-        drop-shadow-offset-y: 1px;
+        border-color: Theme.line-strong;
         animate x, width { duration: Theme.normal; easing: Motion.ease-out; }
     }
 
@@ -438,7 +435,7 @@ export component Slider inherits Rectangle {
 
 export component Spinner inherits Rectangle {
     in property <length> size: 16px;
-    in property <color> tint: Theme.accent;
+    in property <color> tint: Theme.text-2;
     width: size;
     height: size;
     Rectangle {
@@ -465,16 +462,16 @@ export component Spinner inherits Rectangle {
 export component ProgressBar inherits Rectangle {
     in property <float> progress;
     in property <bool> indeterminate;
-    height: 6px;
-    border-radius: 3px;
+    height: 4px;
+    border-radius: 2px;
     background: Theme.line;
     clip: true;
     if !root.indeterminate: Rectangle {
         x: 0;
         width: max(6px, root.width * clamp(root.progress, 0, 1));
         height: 100%;
-        border-radius: 3px;
-        background: Theme.accent;
+        border-radius: 2px;
+        background: Theme.text;
         animate width { duration: 260ms; easing: Motion.ease-out; }
     }
     if root.indeterminate: Rectangle {
@@ -482,8 +479,8 @@ export component ProgressBar inherits Rectangle {
         x: root.width * (t * 1.4 - 0.4);
         width: root.width * 0.4;
         height: 100%;
-        border-radius: 3px;
-        background: Theme.accent;
+        border-radius: 2px;
+        background: Theme.text;
     }
 }
 
@@ -534,7 +531,7 @@ export component SettingRow inherits Rectangle {
 }
 
 export component Card inherits Rectangle {
-    border-radius: Theme.radius + 2px;
+    border-radius: Theme.radius;
     background: Theme.panel;
     border-width: 1px;
     border-color: Theme.line;

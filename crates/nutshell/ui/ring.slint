@@ -1,0 +1,487 @@
+// The shortcut menu: up to three format cards around the selected file and a
+// "More formats" dropdown below it.
+//
+//                      [ PNG ]
+//          [ JPG ]   [ file ]   [ WebP ]
+//                 [ More formats ▾ ]
+//
+// Each card is its own floating rectangle; the space between them is the
+// (transparent) window, so the desktop shows through. With an anchor the
+// middle is left open over the file manager's real icon.
+
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icon } from "widgets.slint";
+import { ConvertState, FileBadge } from "convert.slint";
+
+component Floating inherits Rectangle {
+    border-radius: Theme.radius;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    drop-shadow-blur: 10px;
+    drop-shadow-offset-y: 2px;
+    drop-shadow-color: Theme.card-shadow;
+}
+
+component RingCard inherits Floating {
+    in property <string> label;
+    in property <bool> focused;
+    callback clicked;
+    callback hover-changed(bool);
+    property <bool> hovering: ta.has-hover;
+    changed hovering => { root.hover-changed(self.hovering); }
+
+    background: ta.pressed ? Theme.panel-2 : ta.has-hover ? Theme.panel-2.mix(Theme.panel, 0.5) : Theme.panel;
+    border-color: focused ? Theme.accent : Theme.card-border;
+    accessible-role: button;
+    accessible-label: "Convert to " + label;
+    accessible-action-default => { clicked(); }
+
+    // keyboard focus: a soft red ring outside the red border
+    if root.focused: Rectangle {
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        border-radius: parent.border-radius + 3px;
+        border-width: 2px;
+        border-color: Theme.focus-ring;
+    }
+    Text {
+        text: root.label;
+        color: Theme.text;
+        font-size: Theme.font-md;
+        font-weight: 600;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// The searchable list of the remaining formats.
+component MoreList inherits Floating {
+    callback picked(string);
+    callback key(KeyEvent) -> EventResult;
+    public function focus-search() { input.focus(); }
+    public function reveal-active() {
+        if (ConvertState.active-index < 0) { return; }
+        let top = ConvertState.active-index * root.row-h;
+        if (top < -list.content-y) {
+            list.content-y = -top;
+        } else if (top + root.row-h > -list.content-y + list.visible-height) {
+            list.content-y = -(top + root.row-h - list.visible-height);
+        }
+    }
+    public function scroll-top() { list.content-y = 0; }
+
+    out property <length> row-h: 28px;
+    width: 236px;
+    height: lay.preferred-height;
+    clip: true;
+
+    lay := VerticalLayout {
+        // search
+        Rectangle {
+            height: 32px;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 7px;
+                Icon {
+                    source: @image-url("icons/search.svg");
+                    size: 13px;
+                    y: (parent.height - self.height) / 2;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    FocusScope {
+                        capture-key-pressed(event) => { root.key(event) }
+                        input := TextInput {
+                            text <=> ConvertState.search;
+                            color: Theme.text;
+                            font-size: Theme.font-md;
+                            vertical-alignment: center;
+                            single-line: true;
+                            selection-background-color: Theme.accent-soft;
+                            selection-foreground-color: Theme.text;
+                            accessible-role: combobox;
+                            accessible-label: "Search formats";
+                            accessible-expanded: true;
+                            edited => { ConvertState.search-edited(self.text); }
+                        }
+                    }
+                    if ConvertState.search == "": Text {
+                        width: parent.width;
+                        height: parent.height;
+                        text: "Search formats";
+                        color: Theme.text-3;
+                        font-size: Theme.font-md;
+                        horizontal-alignment: left;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.line;
+            }
+        }
+        if ConvertState.rows.length == 0: Text {
+            height: 48px;
+            text: "No format matches “" + ConvertState.search + "”";
+            color: Theme.text-3;
+            font-size: Theme.font-sm;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        list := ListView {
+            visible: ConvertState.rows.length > 0;
+            height: min(ConvertState.rows.length * root.row-h + 8px, 236px);
+            for row[i] in ConvertState.rows: Rectangle {
+                height: root.row-h;
+                property <bool> active: i == ConvertState.active-index;
+                if row.header: Text {
+                    x: 12px;
+                    y: parent.height - self.height - 3px;
+                    text: row.label;
+                    color: Theme.text-3;
+                    font-size: Theme.font-xs;
+                    font-weight: 600;
+                }
+                if !row.header: Rectangle {
+                    x: 4px;
+                    width: parent.width - 8px;
+                    border-radius: Theme.radius-sm - 1px;
+                    background: active && row.available ? Theme.accent-soft : transparent;
+                    opacity: row.available ? 1 : 0.5;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 8px;
+                        Text {
+                            width: 44px;
+                            text: row.label;
+                            color: active && row.available ? Theme.accent-text : Theme.text;
+                            font-size: Theme.font-md;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: row.available ? row.description : row.reason;
+                            color: Theme.text-3;
+                            font-size: Theme.font-sm;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    TouchArea {
+                        enabled: row.available;
+                        mouse-cursor: pointer;
+                        clicked => { root.picked(row.id); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component Ring inherits Rectangle {
+    public function focus-main() {
+        if (ConvertState.picker-open) { more.focus-search(); } else { keys.focus(); }
+    }
+
+    property <int> n: ConvertState.cards.length;
+    property <length> card-w: 92px;
+    property <length> card-h: 34px;
+    property <length> gap: 10px;
+    property <length> more-h: 30px;
+    property <length> more-w: 132px;
+    property <length> cw: ConvertState.anchored ? ConvertState.anchor-width : 120px;
+    property <length> ch: ConvertState.anchored ? ConvertState.anchor-height : 104px;
+    property <bool> show-more: ConvertState.more-count > 0;
+    // Card under the pointer, else the keyboard-focused card.
+    property <int> hint-index: ConvertState.hover-slot >= 0 ? ConvertState.hover-slot : ConvertState.focus-slot;
+    property <string> card-note: hint-index >= 0 && hint-index < n ? ConvertState.cards[hint-index].note : "";
+    property <bool> any-note: n > 0 && (ConvertState.cards[0].note != "" || (n > 1 && ConvertState.cards[1].note != "") || (n > 2 && ConvertState.cards[2].note != ""));
+    property <string> alert: ConvertState.no-targets != "" ? ConvertState.no-targets : ConvertState.warning;
+    property <string> message: alert != "" ? alert : card-note;
+    // Notes get a fixed slot (up to three lines) so moving between cards
+    // doesn't resize the window.
+    property <length> note-h: 66px;
+    property <length> msg-h: alert != "" ? msg.height : any-note ? note-h : 0px;
+    property <int> more-slot: show-more ? n : -1;
+    property <bool> more-focused: show-more && ConvertState.focus-slot == more-slot;
+    property <length> bottom-y: card-h + gap + ch + gap;
+    property <length> msg-y: bottom-y + (show-more ? more-h + 8px : 0);
+    property <length> ring-h: msg-y + (msg-h > 0 ? msg-h : (show-more ? -8px : -gap));
+
+    // Where the file sits, relative to this element.
+    out property <length> center-x: card-w + gap + cw / 2;
+    out property <length> center-y: card-h + gap + ch / 2;
+
+    width: card-w * 2 + gap * 2 + cw;
+    height: max(ring-h, ConvertState.picker-open ? bottom-y + more-h + 6px + more.height : 0px);
+
+    // card index for a position, or -1
+    pure function slot(pos: string) -> int {
+        if (pos == "top") { return n == 1 || n == 3 ? 0 : -1; }
+        if (pos == "left") { return n == 2 ? 0 : n == 3 ? 1 : -1; }
+        if (pos == "right") { return n == 2 ? 1 : n == 3 ? 2 : -1; }
+        return -1;
+    }
+    pure function pos-of(i: int) -> string {
+        if (n == 1) { return "top"; }
+        if (n == 2) { return i == 0 ? "left" : "right"; }
+        return i == 0 ? "top" : i == 1 ? "left" : "right";
+    }
+
+    function open-more(text: string) {
+        ConvertState.focus-slot = more-slot;
+        ConvertState.picker-open = true;
+        ConvertState.search = text;
+        ConvertState.search-edited(text);
+        more.scroll-top();
+        more.focus-search();
+    }
+    function close-more() {
+        ConvertState.picker-open = false;
+        if (ConvertState.search != "") {
+            ConvertState.search = "";
+            ConvertState.search-edited("");
+        }
+        keys.focus();
+    }
+    function activate(i: int) {
+        if (i >= 0 && i < n) { ConvertState.choose(ConvertState.cards[i].id); }
+        else if (i == more-slot && i >= 0) {
+            if (ConvertState.picker-open) { close-more(); } else { open-more(""); }
+        }
+    }
+    function go(i: int) {
+        if (i >= 0) { ConvertState.focus-slot = i; }
+    }
+
+    // Keys inside the search field of the dropdown.
+    function list-key(event: KeyEvent) -> EventResult {
+        if (event.text == Key.DownArrow) {
+            ConvertState.active-index = ConvertState.next-index(ConvertState.active-index, 1);
+            more.reveal-active();
+            return accept;
+        }
+        if (event.text == Key.UpArrow) {
+            ConvertState.active-index = ConvertState.next-index(ConvertState.active-index, -1);
+            more.reveal-active();
+            return accept;
+        }
+        if (event.text == Key.PageDown) {
+            ConvertState.active-index = ConvertState.next-index(ConvertState.active-index, 8);
+            more.reveal-active();
+            return accept;
+        }
+        if (event.text == Key.PageUp) {
+            ConvertState.active-index = ConvertState.next-index(ConvertState.active-index, -8);
+            more.reveal-active();
+            return accept;
+        }
+        if (event.text == Key.Return) {
+            if (ConvertState.active-index >= 0 && ConvertState.active-index < ConvertState.rows.length) {
+                ConvertState.choose(ConvertState.rows[ConvertState.active-index].id);
+            }
+            return accept;
+        }
+        if (event.text == Key.Escape || event.text == Key.Tab || event.text == Key.Backtab) {
+            close-more();
+            return accept;
+        }
+        reject
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.modifiers.control && event.text == ",") {
+                ConvertState.open-settings("general");
+                return accept;
+            }
+            if (event.modifiers.control || event.modifiers.alt || event.modifiers.meta) { return reject; }
+            if (event.text == Key.Escape) { ConvertState.close(); return accept; }
+            if (event.text == Key.Return || event.text == " ") { root.activate(ConvertState.focus-slot); return accept; }
+            if (event.text == Key.UpArrow) {
+                root.go(root.slot("top") >= 0 ? root.slot("top") : (ConvertState.focus-slot == root.more-slot && root.n > 0 ? 0 : -1));
+                return accept;
+            }
+            if (event.text == Key.DownArrow) {
+                if (ConvertState.focus-slot == root.more-slot) { root.activate(root.more-slot); } else { root.go(root.more-slot); }
+                return accept;
+            }
+            if (event.text == Key.LeftArrow) { root.go(root.slot("left")); return accept; }
+            if (event.text == Key.RightArrow) { root.go(root.slot("right")); return accept; }
+            if (event.text == Key.Tab || event.text == Key.Backtab) {
+                let total = root.n + (root.show-more ? 1 : 0);
+                if (total > 0) {
+                    let step = event.text == Key.Backtab || event.modifiers.shift ? total - 1 : 1;
+                    ConvertState.focus-slot = mod(max(ConvertState.focus-slot, 0) + step, total);
+                }
+                return accept;
+            }
+            if (event.text == "1" || event.text == "2" || event.text == "3") {
+                let i = event.text == "1" ? 0 : event.text == "2" ? 1 : 2;
+                if (i < root.n) { ConvertState.choose(ConvertState.cards[i].id); }
+                return accept;
+            }
+            // A letter starts a search in "More formats".
+            if (root.show-more && event.text.character-count == 1 && event.text.to-lowercase() != event.text.to-uppercase()) {
+                root.open-more(event.text);
+                return accept;
+            }
+            reject
+        }
+    }
+
+    // the file
+    if !ConvertState.anchored: Floating {
+        x: root.card-w + root.gap;
+        y: root.card-h + root.gap;
+        width: root.cw;
+        height: root.ch;
+        accessible-role: text;
+        accessible-label: ConvertState.center-title;
+        TouchArea { }
+        VerticalLayout {
+            padding: 6px;
+            padding-top: 12px;
+            spacing: 4px;
+            alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                height: 44px;
+                if ConvertState.has-file-icon: Image {
+                    source: ConvertState.file-icon;
+                    width: 44px;
+                    height: 44px;
+                    image-fit: contain;
+                }
+                if !ConvertState.has-file-icon && ConvertState.files.length == 1: FileBadge {
+                    y: 2px;
+                    size: 40px;
+                    format: ConvertState.files[0].format;
+                }
+                if !ConvertState.has-file-icon && ConvertState.files.length > 1: Rectangle {
+                    width: 40px;
+                    height: 44px;
+                    for f[i] in ConvertState.files: FileBadge {
+                        visible: i < 3;
+                        x: 3px + i * 4px;
+                        y: 4px - i * 2px;
+                        z: 3 - i;
+                        size: 36px;
+                        format: f.format;
+                    }
+                }
+            }
+            Text {
+                text: ConvertState.center-title;
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                font-weight: 600;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: ConvertState.center-detail;
+                color: Theme.text-3;
+                font-size: Theme.font-xs;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+
+    for card[i] in ConvertState.cards: RingCard {
+        property <string> pos: root.pos-of(i);
+        x: pos == "top" ? root.card-w + root.gap + (root.cw - root.card-w) / 2 : pos == "left" ? 0px : root.card-w + root.gap * 2 + root.cw;
+        y: pos == "top" ? 0px : root.card-h + root.gap + (root.ch - root.card-h) / 2;
+        width: root.card-w;
+        height: root.card-h;
+        label: card.label;
+        focused: ConvertState.focus-slot == i;
+        clicked => { ConvertState.choose(card.id); }
+        hover-changed(h) => {
+            if (h) { ConvertState.hover-slot = i; } else if (ConvertState.hover-slot == i) { ConvertState.hover-slot = -1; }
+        }
+    }
+
+    if root.show-more: Floating {
+        x: (root.width - root.more-w) / 2;
+        y: root.bottom-y;
+        width: root.more-w;
+        height: root.more-h;
+        border-color: root.more-focused ? Theme.accent : Theme.card-border;
+        background: mta.has-hover || ConvertState.picker-open ? Theme.panel-2.mix(Theme.panel, 0.5) : Theme.panel;
+        accessible-role: button;
+        accessible-label: "More formats";
+        accessible-expanded: ConvertState.picker-open;
+        accessible-action-default => { root.activate(root.more-slot); }
+        if root.more-focused: Rectangle {
+            x: -3px;
+            y: -3px;
+            width: parent.width + 6px;
+            height: parent.height + 6px;
+            border-radius: parent.border-radius + 3px;
+            border-width: 2px;
+            border-color: Theme.focus-ring;
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 6px;
+            Text {
+                text: "More formats";
+                color: Theme.text-2;
+                font-size: Theme.font-md;
+                vertical-alignment: center;
+            }
+            Icon {
+                source: @image-url("icons/chevron-down.svg");
+                size: 13px;
+                y: (parent.height - self.height) / 2;
+                transform-rotation: ConvertState.picker-open ? 180deg : 0deg;
+            }
+        }
+        mta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.activate(root.more-slot); }
+        }
+    }
+
+    msg := Floating {
+        visible: root.message != "";
+        x: (root.width - self.width) / 2;
+        y: root.msg-y;
+        width: min(root.width, mt.preferred-width + 20px);
+        height: root.alert != "" ? mt.preferred-height + 12px : min(root.note-h, mt.preferred-height + 12px);
+        mt := Text {
+            x: 10px;
+            y: 6px;
+            width: parent.width - 20px;
+            height: parent.height - 12px;
+            text: root.message;
+            color: root.alert != "" ? Theme.text-2 : Theme.text-3;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+            overflow: elide;
+            horizontal-alignment: center;
+            vertical-alignment: root.alert != "" ? center : top;
+        }
+    }
+
+    more := MoreList {
+        visible: ConvertState.picker-open;
+        x: (root.width - self.width) / 2;
+        y: root.bottom-y + root.more-h + 6px;
+        picked(id) => { ConvertState.choose(id); }
+        key(event) => { root.list-key(event) }
+    }
+}

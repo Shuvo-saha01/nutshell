@@ -21,6 +21,10 @@ pub struct Selection {
     pub focused: bool,
     /// Seconds since the selection changed.
     pub age_secs: f64,
+    /// On-screen rectangle (physical pixels) of the selected item's icon,
+    /// when the file manager exposes it reliably. Only reported for a
+    /// single selected file; the popup centres its menu on it.
+    pub anchor: Option<crate::placement::Rect>,
 }
 
 pub trait SelectionProvider {

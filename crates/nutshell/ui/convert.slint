@@ -1,11 +1,13 @@
-// The conversion panel shown in the shortcut popup.
+// Conversion state shared by the shortcut popup's two faces: the format ring
+// around the file (ring.slint) and the compact panel below (options,
+// progress, results, errors).
 //
 // Rust owns all state (see src/popup.rs) and pushes it through the
-// `ConvertState` global; the panel only renders it and reports intents.
+// `ConvertState` global; the UI only renders it and reports intents.
 
-import { ListView, ComboBox, Palette } from "std-widgets.slint";
-import { Theme, Motion } from "theme.slint";
-import { Icon, Button, ButtonKind, IconButton, Kbd, Badge, Segmented, Field, Slider, Spinner, ProgressBar } from "widgets.slint";
+import { ComboBox } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icon, Button, ButtonKind, IconButton, Segmented, Field, Slider, Spinner, ProgressBar } from "widgets.slint";
 
 export struct FileItem {
     name: string,
@@ -31,6 +33,8 @@ export struct FormatRow {
 export struct Chip {
     id: string,
     label: string,
+    // Known limitation of this conversion, shown before converting.
+    note: string,
 }
 
 export struct ResultItem {
@@ -41,7 +45,8 @@ export struct ResultItem {
 }
 
 export global ConvertState {
-    // "empty" | "ready" | "running" | "done" | "error"
+    // "menu" (the ring) | "ready" (options for the chosen format) |
+    // "running" | "done" | "error" | "empty"
     in-out property <string> phase: "empty";
 
     // --- files ---
@@ -49,22 +54,34 @@ export global ConvertState {
     in property <string> files-title;
     in property <string> files-subtitle;
     in property <string> warning;
-    in property <string> shortcut-label: "Super+Shift+C";
+
+    // --- the ring ---
+    in property <[Chip]> cards;
+    in property <int> more-count;
+    // Keyboard focus in the ring: 0..cards.length-1 = a card, cards.length = "More formats".
+    in-out property <int> focus-slot;
+    // Card under the pointer (-1: none); its note is shown below the ring.
+    in-out property <int> hover-slot: -1;
+    in property <image> file-icon;
+    in property <bool> has-file-icon;
+    in property <string> center-title;
+    in property <string> center-detail;
+    // The ring is centred on the file's real icon: leave the middle open.
+    in property <bool> anchored;
+    in property <length> anchor-width: 64px;
+    in property <length> anchor-height: 64px;
 
     // --- empty state ---
     in property <string> suggestion;
     in property <string> empty-detail;
 
-    // --- format picker ---
+    // --- "More formats" dropdown ---
     in property <[FormatRow]> rows;
-    in property <[Chip]> popular;
     in-out property <string> search;
     in-out property <bool> picker-open;
     in-out property <int> active-index: -1;
     in property <string> selected-id;
     in property <string> selected-label;
-    in property <string> selected-description;
-    in property <int> available-count;
     in property <string> no-targets;
 
     // --- options (two-way; Rust reads them when converting) ---
@@ -88,7 +105,7 @@ export global ConvertState {
     in-out property <string> combine: "one";
     in property <string> note;
 
-    // --- footer ---
+    // --- convert ---
     in property <string> output-hint;
     in property <bool> can-convert;
     in property <string> convert-label: "Convert";
@@ -129,67 +146,42 @@ export global ConvertState {
     callback error-action-clicked();
 }
 
-component FileBadge inherits Rectangle {
+// A neutral document glyph with the format name, used when the icon theme
+// has nothing for the file type.
+export component FileBadge inherits Rectangle {
     in property <string> format;
-    in property <string> category;
     in property <length> size: 40px;
-    property <color> tint: Theme.tint(category);
-    width: size * 0.84;
+    width: size * 0.8;
     height: size;
-    border-radius: 9px;
-    background: tint.with-alpha(Theme.dark ? 0.16 : 0.11);
+    border-radius: 4px;
+    background: Theme.panel;
     border-width: 1px;
-    border-color: tint.with-alpha(0.22);
+    border-color: Theme.line-strong;
     Rectangle {
         x: parent.width - self.width;
         y: 0;
         width: parent.width * 0.3;
         height: self.width;
-        border-radius: 3px;
-        background: root.tint.with-alpha(0.28);
+        border-bottom-left-radius: 3px;
+        background: Theme.panel-2;
+        border-width: 1px;
+        border-color: Theme.line-strong;
     }
     Text {
-        y: parent.height - self.height - 5px;
+        y: parent.height - self.height - root.size * 0.12;
         text: root.format == "" ? "?" : root.format;
-        color: root.tint;
+        color: Theme.text-2;
         font-size: root.format.character-count > 3 ? root.size * 0.2 : root.size * 0.24;
-        font-weight: 800;
-    }
-}
-
-component Chips inherits HorizontalLayout {
-    spacing: 6px;
-    alignment: start;
-    for chip in ConvertState.popular: Rectangle {
-        property <bool> on: chip.id == ConvertState.selected-id;
-        height: 24px;
-        width: t.preferred-width + 18px;
-        border-radius: 12px;
-        background: on ? Theme.accent-soft : ta.has-hover ? Theme.hover : transparent;
-        border-width: 1px;
-        border-color: on ? Theme.accent.with-alpha(0.55) : Theme.line-strong;
-        animate background, border-color { duration: Theme.fast; }
-        accessible-role: button;
-        accessible-label: "Convert to " + chip.label;
-        t := Text {
-            text: chip.label;
-            color: on ? Theme.accent-text : Theme.text-2;
-            font-size: Theme.font-sm;
-            font-weight: 600;
-        }
-        ta := TouchArea {
-            mouse-cursor: pointer;
-            clicked => { ConvertState.choose(chip.id); }
-        }
+        font-weight: 700;
     }
 }
 
 component OptionRow inherits HorizontalLayout {
     in property <string> label;
-    spacing: 12px;
-    min-height: 30px;
+    spacing: 10px;
+    min-height: 28px;
     Text {
-        width: 96px;
+        width: 76px;
         text: root.label;
         color: Theme.text-2;
         font-size: Theme.font-md;
@@ -203,12 +195,13 @@ component OptionRow inherits HorizontalLayout {
 }
 
 component Options inherits VerticalLayout {
-    spacing: 10px;
+    callback submit();
+    spacing: 8px;
 
     if ConvertState.show-sheet: OptionRow {
         label: "Sheet";
         ComboBox {
-            width: 240px;
+            width: 200px;
             model: ConvertState.sheets;
             current-value <=> ConvertState.sheet;
             selected => { ConvertState.options-changed(); }
@@ -217,12 +210,14 @@ component Options inherits VerticalLayout {
     if ConvertState.show-pages: OptionRow {
         label: "Pages";
         Field {
-            width: 180px;
+            width: 150px;
+            h: 28px;
             text <=> ConvertState.page-range;
             placeholder: ConvertState.page-placeholder;
             invalid: ConvertState.page-range-invalid;
             label: "Page range";
             edited => { ConvertState.options-changed(); }
+            accepted => { root.submit(); }
         }
         Text {
             text: "e.g. 1-3, 5";
@@ -243,14 +238,14 @@ component Options inherits VerticalLayout {
     if ConvertState.show-quality: OptionRow {
         label: "Quality";
         Slider {
-            width: 220px;
+            width: 170px;
             minimum: 10;
             maximum: 100;
             label: "Quality";
             value <=> ConvertState.quality;
         }
         Text {
-            width: 64px;
+            width: 56px;
             text: ConvertState.lossless-at-max && ConvertState.quality >= 100 ? "Lossless" : round(ConvertState.quality) + "%";
             color: Theme.text-2;
             font-size: Theme.font-md;
@@ -290,165 +285,21 @@ component Options inherits VerticalLayout {
         Segmented {
             small: true;
             values: ["one", "each"];
-            labels: ["One PDF", "One PDF per image"];
+            labels: ["One PDF", "One per image"];
             value <=> ConvertState.combine;
         }
     }
-    if ConvertState.note != "": Rectangle {
-        border-radius: Theme.radius-sm + 1px;
-        background: Theme.panel-2;
-        HorizontalLayout {
-            padding: 9px;
-            padding-left: 10px;
-            spacing: 8px;
-            Icon {
-                source: @image-url("icons/info.svg");
-                size: 14px;
-                y: 1px;
-            }
-            Text {
-                text: ConvertState.note;
-                color: Theme.text-2;
-                font-size: Theme.font-sm;
-                wrap: word-wrap;
-                horizontal-stretch: 1;
-            }
-        }
-    }
-}
-
-// --- the five panel states -------------------------------------------------
-
-component EmptyView inherits VerticalLayout {
-    padding: 22px;
-    padding-top: 26px;
-    spacing: 14px;
-    alignment: start;
-
-    HorizontalLayout {
-        alignment: center;
-        Rectangle {
-            width: 52px;
-            height: 52px;
-            border-radius: 14px;
-            background: Theme.accent-soft;
-            Icon {
-                source: @image-url("icons/file-plus.svg");
-                size: 24px;
-                colorize: Theme.accent-text;
-            }
-        }
-    }
-    VerticalLayout {
+    if ConvertState.note != "": HorizontalLayout {
         spacing: 6px;
-        Text {
-            text: "No files selected";
-            color: Theme.text;
-            font-size: Theme.font-xl;
-            font-weight: 650;
-            horizontal-alignment: center;
-        }
-        Text {
-            text: ConvertState.empty-detail;
-            color: Theme.text-3;
-            font-size: Theme.font-md;
-            horizontal-alignment: center;
-            wrap: word-wrap;
-        }
-    }
-    HorizontalLayout {
-        alignment: center;
-        spacing: 8px;
-        Button {
-            text: "Choose files…";
-            kind: ButtonKind.primary;
-            has-icon: true;
-            icon: @image-url("icons/folder.svg");
-            clicked => { ConvertState.choose-files(); }
-        }
-    }
-    if ConvertState.suggestion != "": Rectangle {
-        border-radius: Theme.radius;
-        background: Theme.panel-2;
-        border-width: 1px;
-        border-color: Theme.line;
-        HorizontalLayout {
-            padding: 10px;
-            padding-left: 12px;
-            spacing: 10px;
-            Icon {
-                source: @image-url("icons/history.svg");
-                size: 16px;
-                y: (parent.height - self.height) / 2;
-            }
-            Text {
-                text: ConvertState.suggestion;
-                color: Theme.text-2;
-                font-size: Theme.font-md;
-                vertical-alignment: center;
-                overflow: elide;
-                horizontal-stretch: 1;
-            }
-            Button {
-                text: "Use these";
-                h: 28px;
-                clicked => { ConvertState.use-suggestion(); }
-            }
-        }
-    }
-}
-
-component FileSummary inherits VerticalLayout {
-    spacing: 8px;
-    HorizontalLayout {
-        spacing: 12px;
-        if ConvertState.files.length == 1: FileBadge {
-            format: ConvertState.files[0].format;
-            category: ConvertState.files[0].category;
-        }
-        if ConvertState.files.length > 1: Rectangle {
-            width: 44px;
-            height: 40px;
-            for f[i] in ConvertState.files: FileBadge {
-                visible: i < 3;
-                x: i * 4px;
-                y: -i * 2px;
-                z: 3 - i;
-                opacity: 1 - i * 0.22;
-                size: 38px;
-                format: f.format;
-                category: f.category;
-            }
-        }
-        VerticalLayout {
-            alignment: center;
-            spacing: 3px;
-            Text {
-                text: ConvertState.files-title;
-                color: Theme.text;
-                font-size: Theme.font-lg + 1px;
-                font-weight: 650;
-                overflow: elide;
-            }
-            Text {
-                text: ConvertState.files-subtitle;
-                color: Theme.text-3;
-                font-size: Theme.font-sm;
-                overflow: elide;
-            }
-        }
-    }
-    if ConvertState.warning != "": HorizontalLayout {
-        spacing: 6px;
+        padding-top: 2px;
         Icon {
-            source: @image-url("icons/alert.svg");
-            size: 14px;
-            colorize: Theme.accent-text;
+            source: @image-url("icons/info.svg");
+            size: 13px;
             y: 1px;
         }
         Text {
-            text: ConvertState.warning;
-            color: Theme.accent-text;
+            text: ConvertState.note;
+            color: Theme.text-3;
             font-size: Theme.font-sm;
             wrap: word-wrap;
             horizontal-stretch: 1;
@@ -456,235 +307,141 @@ component FileSummary inherits VerticalLayout {
     }
 }
 
-component ReadyView inherits VerticalLayout {
-    // Where the dropdown list should appear, relative to this view.
-    out property <Point> field-pos: field.absolute-position;
-    out property <length> field-height: field.height;
-    out property <length> field-width: field.width;
-    callback field-clicked();
-    callback key(KeyEvent) -> EventResult;
+// Title line shared by the panel states: text on the left, close on the right.
+component TitleRow inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> closable: true;
+    spacing: 8px;
+    Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.font-lg;
+        font-weight: 600;
+        vertical-alignment: center;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+    }
+    if root.closable: IconButton {
+        y: 0;
+        size: 24px;
+        icon-size: 13px;
+        icon: @image-url("icons/x.svg");
+        label: "Close";
+        clicked => { ConvertState.close(); }
+    }
+}
 
-    public function focus-search() { input.focus(); }
+component Subtle inherits Text {
+    color: Theme.text-3;
+    font-size: Theme.font-sm;
+    overflow: elide;
+}
 
-    padding: 20px;
-    padding-top: 18px;
-    padding-bottom: 18px;
-    spacing: 16px;
+// --- panel states ------------------------------------------------------------
 
-    FileSummary { }
-
+component OptionsView inherits VerticalLayout {
+    callback submit();
+    spacing: 12px;
     VerticalLayout {
-        spacing: 8px;
+        spacing: 2px;
+        TitleRow { text: "Convert to " + ConvertState.selected-label; }
+        Subtle { text: ConvertState.files-title; }
+    }
+    if ConvertState.warning != "": Text {
+        text: ConvertState.warning;
+        color: Theme.text-2;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+    Options { submit => { root.submit(); } }
+    HorizontalLayout {
+        spacing: 6px;
+        Icon {
+            source: ConvertState.conflict != "" ? @image-url("icons/alert.svg") : @image-url("icons/folder.svg");
+            size: 13px;
+            colorize: ConvertState.conflict != "" ? Theme.danger : Theme.text-3;
+            y: (parent.height - self.height) / 2;
+        }
         Text {
-            text: "CONVERT TO";
-            color: Theme.text-3;
-            font-size: Theme.font-xs;
-            font-weight: 700;
-            letter-spacing: 0.7px;
-        }
-        field := Rectangle {
-            height: 44px;
-            border-radius: Theme.radius;
-            background: Theme.raised;
-            border-width: 1px;
-            border-color: ConvertState.picker-open || input.has-focus ? Theme.accent : (fta.has-hover ? Theme.text-3.with-alpha(0.5) : Theme.line-strong);
-            animate border-color { duration: Theme.fast; }
-
-            Rectangle {
-                x: -3px;
-                y: -3px;
-                width: parent.width + 6px;
-                height: parent.height + 6px;
-                border-radius: parent.border-radius + 3px;
-                border-width: 3px;
-                border-color: input.has-focus ? Theme.focus-ring : transparent;
-                animate border-color { duration: Theme.fast; }
-            }
-
-            fta := TouchArea {
-                mouse-cursor: text;
-                clicked => {
-                    input.focus();
-                    root.field-clicked();
-                }
-            }
-
-            HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 12px;
-                spacing: 10px;
-                Icon {
-                    source: @image-url("icons/search.svg");
-                    size: 16px;
-                    y: (parent.height - self.height) / 2;
-                }
-                Rectangle {
-                    horizontal-stretch: 1;
-                    keys := FocusScope {
-                        capture-key-pressed(event) => { root.key(event) }
-                        input := TextInput {
-                            text <=> ConvertState.search;
-                            color: Theme.text;
-                            font-size: Theme.font-lg;
-                            vertical-alignment: center;
-                            single-line: true;
-                            selection-background-color: Theme.accent-soft.with-alpha(0.5);
-                            selection-foreground-color: Theme.text;
-                            accessible-role: combobox;
-                            accessible-label: "Output format";
-                            accessible-expanded: ConvertState.picker-open;
-                            edited => { ConvertState.search-edited(self.text); }
-                        }
-                    }
-                    // Placeholder / current selection when not searching.
-                    if ConvertState.search == "": HorizontalLayout {
-                        spacing: 8px;
-                        if ConvertState.selected-id != "" && !ConvertState.picker-open: Text {
-                            text: ConvertState.selected-label;
-                            color: Theme.text;
-                            font-size: Theme.font-lg;
-                            font-weight: 650;
-                            vertical-alignment: center;
-                        }
-                        Text {
-                            text: ConvertState.selected-id != "" && !ConvertState.picker-open
-                                ? ConvertState.selected-description
-                                : "Search " + ConvertState.available-count + " formats…";
-                            color: Theme.text-3;
-                            font-size: ConvertState.selected-id != "" && !ConvertState.picker-open ? Theme.font-md : Theme.font-lg;
-                            vertical-alignment: center;
-                            overflow: elide;
-                            horizontal-stretch: 1;
-                        }
-                    }
-                }
-                Icon {
-                    source: @image-url("icons/chevron-down.svg");
-                    size: 16px;
-                    y: (parent.height - self.height) / 2;
-                    transform-rotation: ConvertState.picker-open ? 180deg : 0deg;
-                    animate transform-rotation { duration: Theme.normal; easing: Motion.ease-out; }
-                }
-            }
-        }
-        if ConvertState.popular.length > 0: Chips { }
-        if ConvertState.no-targets != "": Text {
-            text: ConvertState.no-targets;
-            color: Theme.danger;
+            text: ConvertState.conflict != "" ? ConvertState.conflict : ConvertState.output-hint;
+            color: ConvertState.conflict != "" ? Theme.text : Theme.text-3;
             font-size: Theme.font-sm;
-            wrap: word-wrap;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
         }
     }
-
-    if ConvertState.selected-id != "": Options { }
 }
 
 component RunningView inherits VerticalLayout {
-    padding: 22px;
-    padding-top: 26px;
-    padding-bottom: 26px;
-    spacing: 14px;
+    spacing: 10px;
     HorizontalLayout {
-        spacing: 12px;
+        spacing: 10px;
         Spinner {
-            size: 18px;
-            y: 1px;
+            size: 15px;
+            y: 2px;
         }
-        VerticalLayout {
-            spacing: 3px;
-            Text {
-                text: ConvertState.running-title;
-                color: Theme.text;
-                font-size: Theme.font-lg + 1px;
-                font-weight: 650;
-                overflow: elide;
-            }
-            Text {
-                text: ConvertState.stage;
-                color: Theme.text-3;
-                font-size: Theme.font-sm;
-                overflow: elide;
-            }
+        Text {
+            text: ConvertState.running-title;
+            color: Theme.text;
+            font-size: Theme.font-lg;
+            font-weight: 600;
+            overflow: elide;
+            horizontal-stretch: 1;
         }
         Text {
             visible: ConvertState.progress-known;
             text: round(ConvertState.progress * 100) + "%";
             color: Theme.text-2;
             font-size: Theme.font-md;
-            font-weight: 600;
-            vertical-alignment: center;
             horizontal-stretch: 0;
-        }
-        Button {
-            y: (parent.height - self.height) / 2;
-            text: "Cancel";
-            shortcut-hint: "esc";
-            clicked => { ConvertState.cancel(); }
         }
     }
     ProgressBar {
         progress: ConvertState.progress;
         indeterminate: !ConvertState.progress-known;
     }
+    Subtle { text: ConvertState.stage; }
 }
 
 component DoneView inherits VerticalLayout {
-    padding: 22px;
-    padding-top: 22px;
-    spacing: 14px;
-    property <bool> shown: ConvertState.phase == "done";
+    spacing: 10px;
     HorizontalLayout {
-        spacing: 12px;
-        Rectangle {
-            width: 40px;
-            height: 40px;
-            border-radius: 20px;
-            background: ConvertState.all-ok ? Theme.ok-soft : Theme.danger-soft;
-            Icon {
-                source: ConvertState.all-ok ? @image-url("icons/check.svg") : @image-url("icons/alert.svg");
-                size: root.shown ? 20px : 6px;
-                colorize: ConvertState.all-ok ? Theme.ok : Theme.danger;
-                animate size { duration: 320ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
-            }
+        spacing: 8px;
+        Icon {
+            source: ConvertState.all-ok ? @image-url("icons/check-circle.svg") : @image-url("icons/alert.svg");
+            size: 16px;
+            colorize: ConvertState.all-ok ? Theme.ok : Theme.danger;
+            y: 2px;
         }
         VerticalLayout {
-            alignment: center;
-            spacing: 3px;
-            Text {
-                text: ConvertState.result-title;
-                color: Theme.text;
-                font-size: Theme.font-lg + 1px;
-                font-weight: 650;
-                overflow: elide;
-            }
-            Text {
-                text: ConvertState.result-subtitle;
-                color: Theme.text-3;
-                font-size: Theme.font-sm;
-                overflow: elide;
-            }
+            spacing: 2px;
+            horizontal-stretch: 1;
+            TitleRow { text: ConvertState.result-title; }
+            Subtle { text: ConvertState.result-subtitle; }
         }
     }
     if ConvertState.results.length > 1 || !ConvertState.all-ok: Rectangle {
-        border-radius: Theme.radius;
-        background: Theme.panel-2;
-        height: min(list.preferred-height, 168px);
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: Theme.line;
+        height: min(list.preferred-height, 148px);
         clip: true;
         list := VerticalLayout {
-            padding: 6px;
+            padding: 4px;
             for r in ConvertState.results: Rectangle {
-                height: r.ok ? 30px : 46px;
-                border-radius: Theme.radius-sm;
+                height: r.ok ? 26px : 42px;
+                border-radius: Theme.radius-sm - 1px;
                 background: rta.has-hover && r.ok ? Theme.hover : transparent;
                 HorizontalLayout {
-                    padding-left: 8px;
-                    padding-right: 8px;
-                    spacing: 8px;
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    spacing: 7px;
                     Icon {
-                        source: r.ok ? @image-url("icons/check-circle.svg") : @image-url("icons/x-circle.svg");
-                        colorize: r.ok ? Theme.ok : Theme.danger;
-                        size: 14px;
-                        y: r.ok ? (parent.height - self.height) / 2 : 8px;
+                        source: r.ok ? @image-url("icons/check.svg") : @image-url("icons/x-circle.svg");
+                        colorize: r.ok ? Theme.text-3 : Theme.danger;
+                        size: 13px;
+                        y: r.ok ? (parent.height - self.height) / 2 : 7px;
                     }
                     VerticalLayout {
                         alignment: center;
@@ -694,12 +451,7 @@ component DoneView inherits VerticalLayout {
                             font-size: Theme.font-md;
                             overflow: elide;
                         }
-                        if !r.ok: Text {
-                            text: r.detail;
-                            color: Theme.danger;
-                            font-size: Theme.font-sm;
-                            overflow: elide;
-                        }
+                        if !r.ok: Subtle { text: r.detail; }
                     }
                 }
                 rta := TouchArea {
@@ -713,291 +465,97 @@ component DoneView inherits VerticalLayout {
 }
 
 component ErrorView inherits VerticalLayout {
-    padding: 22px;
-    spacing: 14px;
+    spacing: 6px;
     HorizontalLayout {
-        spacing: 12px;
-        Rectangle {
-            width: 40px;
-            height: 40px;
-            border-radius: 20px;
-            background: Theme.danger-soft;
-            Icon {
-                source: @image-url("icons/alert.svg");
-                size: 20px;
-                colorize: Theme.danger;
-            }
+        spacing: 8px;
+        Icon {
+            source: @image-url("icons/alert.svg");
+            size: 16px;
+            colorize: Theme.danger;
+            y: 2px;
         }
-        VerticalLayout {
-            alignment: center;
-            spacing: 4px;
+        TitleRow { text: ConvertState.error-title; }
+    }
+    Text {
+        text: ConvertState.error-message;
+        color: Theme.text-2;
+        font-size: Theme.font-md;
+        wrap: word-wrap;
+    }
+}
+
+component EmptyView inherits VerticalLayout {
+    spacing: 8px;
+    TitleRow { text: "No files selected"; }
+    Text {
+        text: ConvertState.empty-detail;
+        color: Theme.text-2;
+        font-size: Theme.font-md;
+        wrap: word-wrap;
+    }
+    if ConvertState.suggestion != "": Rectangle {
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: Theme.line;
+        HorizontalLayout {
+            padding: 6px;
+            padding-left: 10px;
+            spacing: 8px;
             Text {
-                text: ConvertState.error-title;
-                color: Theme.text;
-                font-size: Theme.font-lg + 1px;
-                font-weight: 650;
-                wrap: word-wrap;
-            }
-            Text {
-                text: ConvertState.error-message;
+                text: ConvertState.suggestion;
                 color: Theme.text-2;
                 font-size: Theme.font-md;
-                wrap: word-wrap;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: "Use";
+                h: 26px;
+                clicked => { ConvertState.use-suggestion(); }
             }
         }
     }
 }
 
-// --- format dropdown ------------------------------------------------------
-
-component FormatList inherits Rectangle {
-    callback picked(string);
-    public function reveal-active() {
-        if (ConvertState.active-index < 0) { return; }
-        let top = ConvertState.active-index * 34px;
-        if (top < -list.content-y) {
-            list.content-y = -top;
-        } else if (top + 34px > -list.content-y + list.visible-height) {
-            list.content-y = -(top + 34px - list.visible-height);
-        }
-    }
-    public function scroll-top() { list.content-y = 0; }
-
-    border-radius: Theme.radius + 1px;
-    background: Theme.raised;
-    border-width: 1px;
-    border-color: Theme.line-strong;
-    drop-shadow-blur: 24px;
-    drop-shadow-offset-y: 10px;
-    drop-shadow-color: Theme.shadow;
-    clip: true;
-
-    VerticalLayout {
-        if ConvertState.rows.length == 0: Text {
-            height: 72px;
-            text: "No format matches “" + ConvertState.search + "”";
-            color: Theme.text-3;
-            font-size: Theme.font-md;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-        list := ListView {
-            visible: ConvertState.rows.length > 0;
-            height: min(ConvertState.rows.length * 34px + 2px, 290px);
-            for row[i] in ConvertState.rows: Rectangle {
-                height: 34px;
-                property <bool> active: i == ConvertState.active-index;
-                if row.header: Text {
-                    x: 18px;
-                    y: parent.height - self.height - 5px;
-                    text: row.label;
-                    color: Theme.text-3;
-                    font-size: Theme.font-xs;
-                    font-weight: 700;
-                    letter-spacing: 0.7px;
-                }
-                if !row.header: Rectangle {
-                    x: 6px;
-                    width: parent.width - 12px;
-                    border-radius: Theme.radius-sm;
-                    background: active && row.available ? Theme.accent-soft : transparent;
-                    opacity: row.available ? 1 : 0.5;
-                    Rectangle {
-                        x: 0;
-                        y: 8px;
-                        width: 3px;
-                        height: parent.height - 16px;
-                        border-radius: 1.5px;
-                        background: Theme.accent;
-                        opacity: active && row.available ? 1 : 0;
-                    }
-                    HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 10px;
-                        spacing: 10px;
-                        Text {
-                            width: 50px;
-                            text: row.label;
-                            color: Theme.text;
-                            font-size: Theme.font-md;
-                            font-weight: 650;
-                            vertical-alignment: center;
-                        }
-                        Text {
-                            text: row.available ? row.description : row.reason;
-                            color: Theme.text-3;
-                            font-size: Theme.font-md;
-                            vertical-alignment: center;
-                            overflow: elide;
-                            horizontal-stretch: 1;
-                        }
-                        if row.recent: Icon {
-                            source: @image-url("icons/clock.svg");
-                            size: 13px;
-                            y: (parent.height - self.height) / 2;
-                        }
-                        if row.multi && row.available: Badge {
-                            text: "PAGES";
-                            y: (parent.height - self.height) / 2;
-                        }
-                        if row.id == ConvertState.selected-id: Icon {
-                            source: @image-url("icons/check.svg");
-                            size: 15px;
-                            colorize: Theme.accent-text;
-                            y: (parent.height - self.height) / 2;
-                        }
-                    }
-                    TouchArea {
-                        enabled: row.available;
-                        mouse-cursor: pointer;
-                        moved => { ConvertState.active-index = i; }
-                        pointer-event(e) => {
-                            if (e.kind == PointerEventKind.move) { ConvertState.active-index = i; }
-                        }
-                        clicked => { root.picked(row.id); }
-                    }
-                }
-            }
-        }
-        Rectangle {
-            height: 30px;
-            background: Theme.panel-2;
-            Rectangle {
-                y: 0;
-                height: 1px;
-                background: Theme.line;
-            }
-            HorizontalLayout {
-                padding-left: 12px;
-                spacing: 14px;
-                alignment: start;
-                HorizontalLayout {
-                    spacing: 4px;
-                    Kbd { text: "↑"; y: 6px; }
-                    Kbd { text: "↓"; y: 6px; }
-                    Text { text: "navigate"; color: Theme.text-3; font-size: Theme.font-xs; vertical-alignment: center; }
-                }
-                HorizontalLayout {
-                    spacing: 4px;
-                    Kbd { text: "↵"; y: 6px; }
-                    Text { text: "select"; color: Theme.text-3; font-size: Theme.font-xs; vertical-alignment: center; }
-                }
-                HorizontalLayout {
-                    spacing: 4px;
-                    Kbd { text: "esc"; y: 6px; }
-                    Text { text: "close"; color: Theme.text-3; font-size: Theme.font-xs; vertical-alignment: center; }
-                }
-            }
-        }
-    }
-}
-
-// --- the panel --------------------------------------------------------------
+// --- the panel ---------------------------------------------------------------
 
 export component ConvertPanel inherits Rectangle {
-    public function focus-search() {
-        if (ConvertState.phase == "ready") {
-            ready.focus-search();
-        } else {
-            keys.focus();
-        }
-    }
-    callback dragged-by(length, length);
+    public function focus-main() { keys.focus(); }
 
     property <string> phase: ConvertState.phase;
-    property <length> body-height: phase == "empty" ? empty.preferred-height
-        : phase == "ready" ? ready.preferred-height
-        : phase == "running" ? running.preferred-height
-        : phase == "done" ? done.preferred-height
-        : error.preferred-height;
 
-    width: 600px;
-    height: 48px + self.body-height + (phase == "running" || phase == "empty" ? 0px : 58px);
-    animate height { duration: 200ms; easing: Motion.ease-out; }
+    width: 380px;
+    height: lay.preferred-height;
     border-radius: Theme.radius-panel;
     background: Theme.panel;
     border-width: 1px;
-    border-color: Theme.dark ? #ffffff1f : #0000001a;
-    drop-shadow-blur: 48px;
-    drop-shadow-offset-y: 18px;
-    drop-shadow-color: Theme.shadow;
+    border-color: Theme.card-border;
+    drop-shadow-blur: 14px;
+    drop-shadow-offset-y: 3px;
+    drop-shadow-color: Theme.card-shadow;
 
-    function step(dir: int) {
-        if (!ConvertState.picker-open) {
-            ConvertState.picker-open = true;
-            ConvertState.active-index = ConvertState.next-index(-1, 1);
-            dropdown.scroll-top();
-            return;
-        }
-        ConvertState.active-index = ConvertState.next-index(ConvertState.active-index, dir);
-        dropdown.reveal-active();
+    function submit() {
+        if (phase == "ready" && ConvertState.can-convert) { ConvertState.convert(); }
+        else if (phase == "done" && ConvertState.can-open) { ConvertState.open-output(); }
+        else if (phase == "error") { ConvertState.retry(); }
+        else if (phase == "empty") { ConvertState.choose-files(); }
     }
 
-    function on-key(event: KeyEvent) -> EventResult {
-        if (event.text == Key.DownArrow) { step(1); return accept; }
-        if (event.text == Key.UpArrow) { step(-1); return accept; }
-        if (event.text == Key.PageDown && ConvertState.picker-open) {
-            ConvertState.active-index = ConvertState.next-index(ConvertState.active-index, 8);
-            dropdown.reveal-active();
-            return accept;
-        }
-        if (event.text == Key.PageUp && ConvertState.picker-open) {
-            ConvertState.active-index = ConvertState.next-index(ConvertState.active-index, -8);
-            dropdown.reveal-active();
-            return accept;
-        }
-        if (event.text == Key.Return) {
-            if (ConvertState.picker-open) {
-                if (ConvertState.active-index >= 0 && ConvertState.active-index < ConvertState.rows.length) {
-                    ConvertState.choose(ConvertState.rows[ConvertState.active-index].id);
-                }
-                return accept;
-            }
-            if (ConvertState.can-convert) { ConvertState.convert(); }
-            return accept;
-        }
-        if (event.text == Key.Escape) {
-            if (ConvertState.picker-open) {
-                ConvertState.picker-open = false;
-                if (ConvertState.search != "") {
-                    ConvertState.search = "";
-                    ConvertState.search-edited("");
-                }
-                return accept;
-            }
-            ConvertState.close();
-            return accept;
-        }
-        if (event.text == Key.Tab && ConvertState.picker-open) {
-            ConvertState.picker-open = false;
-        }
-        if (event.modifiers.control && event.text == ",") {
-            ConvertState.open-settings("general");
-            return accept;
-        }
-        reject
-    }
-
-    // Swallow clicks on the panel so they don't reach the scrim.
-    TouchArea {
-        clicked => {
-            if (ConvertState.picker-open) { ConvertState.picker-open = false; }
-        }
-    }
+    // Swallow clicks so they don't reach the window's dismiss area.
+    TouchArea { }
 
     keys := FocusScope {
         key-pressed(event) => {
             if (event.text == Key.Escape) {
-                if (ConvertState.phase == "running") { ConvertState.cancel(); } else { ConvertState.close(); }
+                if (phase == "running") { ConvertState.cancel(); }
+                else if (phase == "ready" || phase == "error") { ConvertState.back(); }
+                else { ConvertState.close(); }
                 return accept;
             }
             if (event.text == Key.Return) {
-                if (ConvertState.phase == "done") {
-                    if (ConvertState.can-open) { ConvertState.open-output(); }
-                    return accept;
-                }
-                if (ConvertState.phase == "error") { ConvertState.retry(); return accept; }
-                if (ConvertState.phase == "ready") { return root.on-key(event); }
+                root.submit();
+                return accept;
             }
             if (event.modifiers.control && event.text == ",") {
                 ConvertState.open-settings("general");
@@ -1007,222 +565,71 @@ export component ConvertPanel inherits Rectangle {
         }
     }
 
-    // header
-    header := Rectangle {
-        y: 0;
-        height: 48px;
-        drag := TouchArea {
-            property <length> px;
-            property <length> py;
-            pointer-event(e) => {
-                if (e.kind == PointerEventKind.down) {
-                    self.px = self.mouse-x;
-                    self.py = self.mouse-y;
-                }
-            }
-            moved => {
-                if (self.pressed) { root.dragged-by(self.mouse-x - self.px, self.mouse-y - self.py); }
-            }
-        }
+    lay := VerticalLayout {
+        padding: 14px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 14px;
+
+        if phase == "ready": OptionsView { submit => { root.submit(); } }
+        if phase == "running": RunningView { }
+        if phase == "done": DoneView { }
+        if phase == "error": ErrorView { }
+        if phase == "empty": EmptyView { }
+
+        // actions
         HorizontalLayout {
-            padding-left: 16px;
-            padding-right: 10px;
             spacing: 8px;
-            Image {
-                source: @image-url("logo.png");
-                width: 20px;
-                height: 20px;
-                y: (parent.height - self.height) / 2;
+            if phase == "ready" || phase == "error": Button {
+                kind: ButtonKind.ghost;
+                text: "Back";
+                clicked => { ConvertState.back(); }
             }
-            Text {
-                text: "Nutshell";
-                color: Theme.text;
-                font-size: Theme.font-md;
-                font-weight: 650;
-                vertical-alignment: center;
+            if phase == "done": Button {
+                kind: ButtonKind.ghost;
+                text: "Convert another";
+                clicked => { ConvertState.convert-another(); }
             }
             Rectangle { horizontal-stretch: 1; }
-            IconButton {
-                y: (parent.height - self.height) / 2;
-                icon: @image-url("icons/sliders.svg");
-                label: "Settings";
-                clicked => { ConvertState.open-settings("general"); }
-            }
-            IconButton {
-                y: (parent.height - self.height) / 2;
-                icon: @image-url("icons/x.svg");
-                label: "Close";
-                clicked => { ConvertState.close(); }
-            }
-        }
-        Rectangle {
-            y: parent.height - 1px;
-            height: 1px;
-            background: Theme.line;
-        }
-    }
-
-    // body: each state view is laid out at the top; only the active one is visible.
-    body := Rectangle {
-        y: header.height;
-        height: root.body-height;
-        clip: true;
-
-        empty := EmptyView {
-            y: 0;
-            width: parent.width;
-            opacity: root.phase == "empty" ? 1 : 0;
-            visible: self.opacity > 0.01;
-            animate opacity { duration: Theme.normal; }
-        }
-        ready := ReadyView {
-            y: 0;
-            width: parent.width;
-            opacity: root.phase == "ready" ? 1 : 0;
-            visible: self.opacity > 0.01;
-            animate opacity { duration: Theme.normal; }
-            key(event) => { root.on-key(event) }
-            field-clicked => {
-                ConvertState.picker-open = !ConvertState.picker-open;
-                if (ConvertState.picker-open) {
-                    ConvertState.active-index = ConvertState.next-index(-1, 1);
-                    dropdown.scroll-top();
-                }
-            }
-        }
-        running := RunningView {
-            y: 0;
-            width: parent.width;
-            opacity: root.phase == "running" ? 1 : 0;
-            visible: self.opacity > 0.01;
-            animate opacity { duration: Theme.normal; }
-        }
-        done := DoneView {
-            y: 0;
-            width: parent.width;
-            opacity: root.phase == "done" ? 1 : 0;
-            visible: self.opacity > 0.01;
-            animate opacity { duration: Theme.normal; }
-        }
-        error := ErrorView {
-            y: 0;
-            width: parent.width;
-            opacity: root.phase == "error" ? 1 : 0;
-            visible: self.opacity > 0.01;
-            animate opacity { duration: Theme.normal; }
-        }
-    }
-
-    // footer
-    footer := Rectangle {
-        y: header.height + body.height;
-        height: 58px;
-        visible: root.phase == "ready" || root.phase == "done" || root.phase == "error";
-        background: Theme.panel-2.with-alpha(0.6);
-        border-bottom-left-radius: Theme.radius-panel - 1px;
-        border-bottom-right-radius: Theme.radius-panel - 1px;
-        x: 1px;
-        width: root.width - 2px;
-        Rectangle {
-            y: 0;
-            height: 1px;
-            background: Theme.line;
-        }
-        HorizontalLayout {
-            padding-left: 18px;
-            padding-right: 14px;
-            spacing: 8px;
-            alignment: space-between;
-
-            if root.phase == "ready": HorizontalLayout {
-                spacing: 7px;
-                horizontal-stretch: 1;
-                Icon {
-                    source: ConvertState.conflict != "" ? @image-url("icons/alert.svg") : @image-url("icons/folder.svg");
-                    size: 14px;
-                    colorize: ConvertState.conflict != "" ? Theme.accent-text : Theme.text-3;
-                    y: (parent.height - self.height) / 2;
-                }
-                Text {
-                    text: ConvertState.conflict != "" ? ConvertState.conflict : ConvertState.output-hint;
-                    color: ConvertState.conflict != "" ? Theme.accent-text : Theme.text-3;
-                    font-size: Theme.font-sm;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    horizontal-stretch: 1;
-                }
-            }
-            if root.phase == "ready": Button {
-                y: (parent.height - self.height) / 2;
-                h: 34px;
+            if phase == "ready": Button {
                 kind: ButtonKind.primary;
                 text: ConvertState.convert-label;
                 shortcut-hint: "↵";
                 enabled: ConvertState.can-convert;
                 clicked => { ConvertState.convert(); }
             }
-
-            if root.phase == "done": Button {
-                y: (parent.height - self.height) / 2;
-                kind: ButtonKind.ghost;
-                text: "Convert another";
-                clicked => { ConvertState.convert-another(); }
+            if phase == "running": Button {
+                text: "Cancel";
+                shortcut-hint: "esc";
+                clicked => { ConvertState.cancel(); }
             }
-            if root.phase == "done": HorizontalLayout {
-                spacing: 8px;
-                alignment: end;
-                Button {
-                    y: (parent.height - self.height) / 2;
-                    text: "Show in Folder";
-                    has-icon: true;
-                    icon: @image-url("icons/folder.svg");
-                    enabled: ConvertState.can-open;
-                    clicked => { ConvertState.reveal-output(); }
-                }
-                Button {
-                    y: (parent.height - self.height) / 2;
-                    h: 34px;
-                    kind: ButtonKind.primary;
-                    text: "Open";
-                    shortcut-hint: "↵";
-                    enabled: ConvertState.can-open;
-                    clicked => { ConvertState.open-output(); }
-                }
+            if phase == "done": Button {
+                text: "Show in Folder";
+                enabled: ConvertState.can-open;
+                clicked => { ConvertState.reveal-output(); }
             }
-
-            if root.phase == "error": Button {
-                y: (parent.height - self.height) / 2;
-                kind: ButtonKind.ghost;
-                text: "Back";
-                clicked => { ConvertState.back(); }
+            if phase == "done": Button {
+                kind: ButtonKind.primary;
+                text: "Open";
+                shortcut-hint: "↵";
+                enabled: ConvertState.can-open;
+                clicked => { ConvertState.open-output(); }
             }
-            if root.phase == "error": HorizontalLayout {
-                spacing: 8px;
-                alignment: end;
-                if ConvertState.error-action != "": Button {
-                    y: (parent.height - self.height) / 2;
-                    text: ConvertState.error-action;
-                    clicked => { ConvertState.error-action-clicked(); }
-                }
-                Button {
-                    y: (parent.height - self.height) / 2;
-                    h: 34px;
-                    kind: ButtonKind.primary;
-                    text: "Try again";
-                    shortcut-hint: "↵";
-                    clicked => { ConvertState.retry(); }
-                }
+            if phase == "error" && ConvertState.error-action != "": Button {
+                text: ConvertState.error-action;
+                clicked => { ConvertState.error-action-clicked(); }
+            }
+            if phase == "error": Button {
+                kind: ButtonKind.primary;
+                text: "Try again";
+                shortcut-hint: "↵";
+                clicked => { ConvertState.retry(); }
+            }
+            if phase == "empty": Button {
+                kind: ButtonKind.primary;
+                text: "Choose files…";
+                clicked => { ConvertState.choose-files(); }
             }
         }
-    }
-
-    // dropdown last so it paints above everything else
-    dropdown := FormatList {
-        x: ready.field-pos.x - root.absolute-position.x;
-        y: ready.field-pos.y - root.absolute-position.y + ready.field-height + 6px;
-        width: ready.field-width;
-        visible: root.phase == "ready" && ConvertState.picker-open;
-        opacity: self.visible ? 1 : 0;
-        picked(id) => { ConvertState.choose(id); }
     }
 }

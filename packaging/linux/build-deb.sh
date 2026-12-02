@@ -87,12 +87,16 @@ install -Dm644 "integrations/linux/$APP_ID.metainfo.xml" "$STAGE/usr/share/metai
 install -Dm644 integrations/linux/nautilus/nutshell.py "$STAGE/usr/share/nautilus-python/extensions/nutshell.py"
 
 ICONS="$STAGE/usr/share/icons/hicolor"
+# Generated from assets/icon-source.png by scripts/make-icons.py. The artwork
+# is raster, so there is no scalable/ entry.
+install -Dm644 assets/icons/16x16.png        "$ICONS/16x16/apps/$APP_ID.png"
+install -Dm644 assets/icons/24x24.png        "$ICONS/24x24/apps/$APP_ID.png"
 install -Dm644 assets/icons/32x32.png        "$ICONS/32x32/apps/$APP_ID.png"
+install -Dm644 assets/icons/48x48.png        "$ICONS/48x48/apps/$APP_ID.png"
 install -Dm644 assets/icons/64x64.png        "$ICONS/64x64/apps/$APP_ID.png"
 install -Dm644 assets/icons/128x128.png      "$ICONS/128x128/apps/$APP_ID.png"
 install -Dm644 assets/icons/128x128@2x.png   "$ICONS/256x256/apps/$APP_ID.png"
 install -Dm644 assets/icons/icon.png         "$ICONS/512x512/apps/$APP_ID.png"
-install -Dm644 assets/icon.svg               "$ICONS/scalable/apps/$APP_ID.svg"
 
 install -d "$STAGE/usr/share/man/man1"
 sed "s/@VERSION@/$VERSION/" packaging/linux/nutshell.1 | gzip -9n > "$STAGE/usr/share/man/man1/nutshell.1.gz"
