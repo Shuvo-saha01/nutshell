@@ -4,6 +4,21 @@ All notable changes to Nutshell are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.1.0] - 2026-12-03
+
+### Added
+- **Restart after updating.** When a newer version has been installed over
+  the running one (by the in-app updater, Software or `apt`), Settings →
+  About says so and offers **Restart Now**. Before, About kept showing the old
+  version until Nutshell was quit and opened again.
+- A **Restart Nutshell** button in Settings → About.
+
+### Fixed
+- After a package upgrade, Nutshell referred to its own program as
+  "/usr/bin/nutshell (deleted)" (how Linux names a replaced executable), so
+  anything that launches it again — such as re-registering the GNOME
+  shortcut — could point at a file that no longer exists.
+
 ## [2.0.0] - 2026-12-02
 
 A redesigned shortcut menu, a new look and icon, and installers for Windows
@@ -77,5 +92,6 @@ web view, no Node.js runtime.
   APT-repository installs are updated by the system package manager.
 - Debian/Ubuntu package (`.deb`) and signed APT repository; Windows installer.
 
+[2.1.0]: https://github.com/raunaksahahere/nutshell/releases/tag/v2.1.0
 [2.0.0]: https://github.com/raunaksahahere/nutshell/releases/tag/v2.0.0
 [1.0.0]: https://github.com/raunaksahahere/nutshell/releases/tag/v1.0.0

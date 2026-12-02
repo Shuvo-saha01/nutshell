@@ -36,7 +36,7 @@ and FFmpeg. Nothing is uploaded.
 
 * A native Rust application with a [Slint](https://slint.dev) UI: no web view,
   no background service, about 40 MB of memory when idle.
-* Status: **v2.0.0**. Linux (GNOME first, other desktops supported) and
+* Status: **v2.1.0**. Linux (GNOME first, other desktops supported) and
   Windows are complete; macOS is new and has no global shortcut yet. See
   [limitations](#limitations).
 

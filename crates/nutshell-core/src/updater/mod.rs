@@ -216,6 +216,72 @@ pub fn check_url(url: &str) -> Result<UpdateInfo, UpdateError> {
     })
 }
 
+/// Version of the Nutshell executable installed at `exe`, read by running
+/// `exe --version`. After an update has replaced the program on disk this is
+/// newer than [`CURRENT_VERSION`], which is the version of the running process.
+pub fn installed_version(exe: &Path) -> Option<String> {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg("--version").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let out = cmd.output().ok()?;
+    out.status.success().then(|| parse_version_output(&String::from_utf8_lossy(&out.stdout))).flatten()
+}
+
+/// "Nutshell 2.1.0" → "2.1.0"
+fn parse_version_output(s: &str) -> Option<String> {
+    let v = s.trim().strip_prefix(branding::PRODUCT_NAME)?.trim();
+    semver::Version::parse(v).ok().map(|v| v.to_string())
+}
+
+/// True when a newer version than the running one is installed at `exe`:
+/// the update has finished and only a restart is missing.
+pub fn restart_pending(exe: &Path) -> Option<String> {
+    installed_version(exe).filter(|v| is_newer(v, CURRENT_VERSION))
+}
+
+/// Wait until process `pid` has exited, or `timeout` passes. Returns true if
+/// it exited (or never existed). Used when restarting: the new process waits
+/// for the old one to release the single-instance socket.
+pub fn wait_for_exit(pid: u32, timeout: Duration) -> bool {
+    #[cfg(unix)]
+    {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            // kill(pid, 0) checks for existence without sending a signal.
+            let gone = unsafe { libc::kill(pid as libc::pid_t, 0) } != 0
+                && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+            if gone {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+        use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+        let h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if h.is_null() {
+            return true;
+        }
+        let r = WaitForSingleObject(h, timeout.as_millis().min(u32::MAX as u128) as u32);
+        CloseHandle(h);
+        r == WAIT_OBJECT_0
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (pid, timeout);
+        true
+    }
+}
+
 pub fn check() -> Result<UpdateInfo, UpdateError> {
     check_url(&branding::update_url())
 }
@@ -311,6 +377,28 @@ mod tests {
         assert!(!url_allowed("http://localhost@evil.com/x"));
         assert!(!url_allowed("file:///etc/passwd"));
         assert!(!url_allowed("ftp://x"));
+    }
+
+    #[test]
+    fn reads_the_installed_version() {
+        assert_eq!(parse_version_output("Nutshell 2.1.0\n").as_deref(), Some("2.1.0"));
+        assert_eq!(parse_version_output("Nutshell 2.1.0-rc.1").as_deref(), Some("2.1.0-rc.1"));
+        assert_eq!(parse_version_output("Something 2.1.0"), None);
+        assert_eq!(parse_version_output("Nutshell garbage"), None);
+        // the test binary prints no version
+        assert_eq!(installed_version(Path::new("/nonexistent/nutshell")), None);
+    }
+
+    #[test]
+    fn waits_for_a_process_to_exit() {
+        let mut child = std::process::Command::new(if cfg!(windows) { "cmd" } else { "sleep" })
+            .args(if cfg!(windows) { vec!["/C", "ping -n 2 127.0.0.1 >NUL"] } else { vec!["0.3"] })
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        assert!(!wait_for_exit(pid, Duration::from_millis(50)) || cfg!(windows));
+        let _ = child.wait(); // reap it, so the pid really disappears
+        assert!(wait_for_exit(pid, Duration::from_secs(5)));
     }
 
     #[test]

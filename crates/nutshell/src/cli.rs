@@ -46,6 +46,8 @@ impl Cli {
                 "--files" => {}
                 "--settings" => c.settings = true,
                 "--background" => c.background = true,
+                // handled in main_entry (restart from Settings → About)
+                other if other.starts_with("--restart-after=") => {}
                 other => {
                     if let Some(tab) = other.strip_prefix("--tab=") {
                         c.settings = true;

@@ -36,6 +36,11 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.1.0" date="2026-12-03">
+      <description>
+        <p>After an update is installed, Settings → About offers to restart Nutshell so the new version takes over. Also a Restart button in About.</p>
+      </description>
+    </release>
     <release version="2.0.0" date="2026-12-02">
       <description>
         <p>The shortcut opens a small translucent ring of formats around the selected file. New icon, a quieter white-and-red look, and the Apache 2.0 license.</p>

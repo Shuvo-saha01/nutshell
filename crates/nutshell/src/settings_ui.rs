@@ -27,6 +27,10 @@ pub struct UpdateState {
     pub busy: bool,
     pub last_check: Option<Instant>,
     pub notified: Option<String>,
+    /// A newer version installed over the running one: only a restart is missing.
+    pub installed: Option<String>,
+    /// Polls for the installer to finish after an update was handed to it.
+    install_watch: Option<slint::Timer>,
     history_shown: u32,
 }
 
@@ -58,6 +62,7 @@ pub fn show(app: &Rc<App>, tab: &str, token: &str) {
     app.updates.borrow_mut().history_shown = HISTORY_PAGE;
     refresh_history(app);
     refresh_about(app);
+    check_installed(app);
     let binding = app.settings_win.borrow();
     let w = binding.as_ref().unwrap();
     w.set_tab(s(tab));
@@ -164,6 +169,7 @@ fn wire(app: &Rc<App>, w: &SettingsWindow) {
     });
     p.on_check_for_updates(|| later(|app| check_updates(app, true)));
     p.on_install_update(|| later(install_update));
+    p.on_restart_app(|| later(restart));
     p.on_open_url(|url| {
         nutshell_platform::desktop::open_url(&url);
     });
@@ -498,6 +504,16 @@ fn refresh_about(app: &Rc<App>) {
     let up = app.updates.borrow();
     let method = updater::install_method();
     let (status, available, button, notes) = match &up.info {
+        _ if up.installed.is_some() => (
+            format!(
+                "Nutshell {} is installed. Restart Nutshell to start using it (this window is still running {}).",
+                up.installed.as_deref().unwrap_or_default(),
+                updater::CURRENT_VERSION
+            ),
+            true,
+            "Restart Now".to_string(),
+            String::new(),
+        ),
         _ if up.busy => ("Checking…".to_string(), false, "Check for Updates".to_string(), String::new()),
         Some(i) if i.available => (
             format!("Nutshell {} is available (you have {}).", i.latest, i.current),
@@ -526,7 +542,68 @@ fn refresh_about(app: &Rc<App>) {
         p.set_update_button(s(button));
         p.set_update_notes(s(notes));
         p.set_update_busy(up.busy);
+        p.set_restart_pending(up.installed.is_some());
     });
+}
+
+/// Is a newer version installed on disk than the one running? Runs
+/// `nutshell --version` on the installed program, off the UI thread.
+fn check_installed(app: &Rc<App>) {
+    app.rt.spawn_blocking(|| {
+        let installed = updater::restart_pending(&nutshell_platform::launcher_path());
+        on_ui(move |app| {
+            let found = installed.is_some();
+            let changed = app.updates.borrow().installed != installed;
+            if changed {
+                if let Some(v) = &installed {
+                    log::info!("Nutshell {v} is installed; restart pending");
+                }
+                app.updates.borrow_mut().installed = installed;
+                refresh_about(app);
+            }
+            if found {
+                app.updates.borrow_mut().install_watch = None;
+            }
+        });
+    });
+}
+
+/// After handing an update to the system installer, look every few seconds
+/// (for up to 20 minutes) for the new version to appear on disk.
+fn watch_for_install(app: &Rc<App>) {
+    let timer = slint::Timer::default();
+    let started = Instant::now();
+    timer.start(slint::TimerMode::Repeated, Duration::from_secs(3), move || {
+        with_app(|app| {
+            if started.elapsed() > Duration::from_secs(20 * 60) {
+                app.updates.borrow_mut().install_watch = None;
+            } else {
+                check_installed(app);
+            }
+        });
+    });
+    app.updates.borrow_mut().install_watch = Some(timer);
+}
+
+/// Start a fresh Nutshell (the installed version) and quit this one. The new
+/// process waits for this one to exit before taking over.
+fn restart(app: &Rc<App>) {
+    let exe = nutshell_platform::launcher_path();
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.arg(format!("--restart-after={}", std::process::id()));
+    if app.settings_win.borrow().as_ref().is_some_and(|w| w.window().is_visible()) {
+        cmd.arg("--tab=about");
+    } else {
+        cmd.arg("--background");
+    }
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    match cmd.spawn() {
+        Ok(_) => {
+            log::info!("restarting: {}", exe.display());
+            crate::app::quit(app);
+        }
+        Err(e) => set_status(app, &format!("Couldn't restart Nutshell: {e}. Quit it from the tray and open it again.")),
+    }
 }
 
 pub fn schedule_update_checks(app: &Rc<App>) {
@@ -581,11 +658,16 @@ fn check_updates(app: &Rc<App>, manual: bool) {
                 }
             }
             refresh_about(app);
+            check_installed(app);
         });
     });
 }
 
 fn install_update(app: &Rc<App>) {
+    if app.updates.borrow().installed.is_some() {
+        restart(app);
+        return;
+    }
     let Some(info) = app.updates.borrow().info.clone() else { return };
     match (info.method, info.artifact.clone()) {
         (InstallMethod::Apt, _) => {
@@ -632,6 +714,7 @@ fn install_update(app: &Rc<App>) {
                     match res.map_err(|e| e.to_string()).and_then(|path| nutshell_platform::desktop::open_installer(&path)) {
                         Ok(what) => {
                             set_status(app, &format!("Verified and opened in {what}. Follow its prompts to finish updating."));
+                            watch_for_install(app);
                             // The Windows installer can't replace a running nutshell.exe.
                             if cfg!(windows) {
                                 crate::app::quit(app);

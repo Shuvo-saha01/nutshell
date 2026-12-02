@@ -44,6 +44,18 @@ pub fn main_entry() {
         std::process::exit(1);
     }
 
+    // Restart (Settings → About): wait for the old process to exit so this
+    // one becomes the primary instance instead of forwarding to it.
+    let mut args = args;
+    if let Some(i) = args.iter().position(|a| a.starts_with("--restart-after=")) {
+        let arg = args.remove(i);
+        if let Ok(pid) = arg["--restart-after=".len()..].parse::<u32>() {
+            if !nutshell_core::updater::wait_for_exit(pid, std::time::Duration::from_secs(20)) {
+                log::warn!("previous instance {pid} is still running");
+            }
+        }
+    }
+
     // Fast path for the shortcut: hand the request to the running instance
     // before initialising any GUI.
     let token = single_instance::activation_token();

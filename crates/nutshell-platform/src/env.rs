@@ -58,6 +58,8 @@ pub fn environment() -> Environment {
 pub fn launcher_path() -> PathBuf {
     let exe = std::env::current_exe().unwrap_or_else(|_| "nutshell".into());
     #[cfg(target_os = "linux")]
+    let exe = without_deleted_suffix(exe);
+    #[cfg(target_os = "linux")]
     {
         let installed = std::path::Path::new("/usr/bin/nutshell");
         if installed.exists() {
@@ -71,6 +73,17 @@ pub fn launcher_path() -> PathBuf {
     exe
 }
 
+/// After a package upgrade replaced the running executable, Linux reports its
+/// path as "/usr/bin/nutshell (deleted)". The program to launch is the new
+/// file at the original path.
+#[cfg(target_os = "linux")]
+fn without_deleted_suffix(exe: PathBuf) -> PathBuf {
+    match exe.to_str().and_then(|s| s.strip_suffix(" (deleted)")) {
+        Some(original) => PathBuf::from(original),
+        None => exe,
+    }
+}
+
 /// Command line for launching Nutshell with extra args, quoted the way
 /// desktop files / GNOME keybindings (Linux) or the registry (Windows) expect.
 pub fn launcher_command(args: &str) -> String {
@@ -80,4 +93,15 @@ pub fn launcher_command(args: &str) -> String {
     #[cfg(not(target_os = "linux"))]
     let quoted = format!("\"{}\"", exe.display());
     format!("{quoted} {args}")
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::path::PathBuf;
+
+    #[test]
+    fn launches_the_replaced_executable() {
+        assert_eq!(super::without_deleted_suffix(PathBuf::from("/usr/bin/nutshell (deleted)")), PathBuf::from("/usr/bin/nutshell"));
+        assert_eq!(super::without_deleted_suffix(PathBuf::from("/opt/my app/nutshell")), PathBuf::from("/opt/my app/nutshell"));
+    }
 }

@@ -294,6 +294,16 @@ fn main() {
             settings.set_tab(s(tab));
             render(settings.window(), &sadapter, 920, 660, bg, &format!("{out}/settings-{tab}-{theme}.png"));
         }
+        // an update was installed over the running version
+        p.set_restart_pending(true);
+        p.set_update_available(true);
+        p.set_update_button(s("Restart Now"));
+        p.set_update_status(s("Nutshell 2.1.0 is installed. Restart Nutshell to start using it (this window is still running 2.0.0)."));
+        render(settings.window(), &sadapter, 920, 660, bg, &format!("{out}/settings-about-restart-{theme}.png"));
+        p.set_restart_pending(false);
+        p.set_update_available(false);
+        p.set_update_button(s("Check for Updates"));
+        p.set_update_status(s("You're on the latest version."));
         settings.hide().unwrap();
     }
 }

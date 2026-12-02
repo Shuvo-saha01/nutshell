@@ -96,6 +96,7 @@ export global Prefs {
     in property <float> update-progress: -1;
     in property <string> update-button: "Check for Updates";
     in property <string> update-notes;
+    in property <bool> restart-pending;
     in property <string> repository;
     in property <string> author-url;
 
@@ -115,6 +116,7 @@ export global Prefs {
     callback history-more();
     callback check-for-updates();
     callback install-update();
+    callback restart-app();
     callback open-url(string);
     callback convert-files();
     callback quit();
@@ -895,6 +897,12 @@ component AboutPage inherits VerticalLayout {
             has-icon: true;
             icon: @image-url("icons/external.svg");
             clicked => { Prefs.open-url(Prefs.repository + "/issues"); }
+        }
+        Button {
+            text: "Restart Nutshell";
+            has-icon: true;
+            icon: @image-url("icons/refresh.svg");
+            clicked => { Prefs.restart-app(); }
         }
         Button {
             text: "Author's Portfolio";
