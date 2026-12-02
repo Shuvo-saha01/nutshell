@@ -1,4 +1,4 @@
-//! The command list on the application window's home view: suggestions,
+//! The command list on the application window's home view: Convert Files,
 //! settings pages, individual settings, format families and commands,
 //! filtered by what is typed in the search field.
 //!
@@ -35,8 +35,6 @@ pub struct Ctx<'a> {
     pub version: &'a str,
     pub shortcut: &'a str,
     pub banner: Banner,
-    /// Latest conversions, shown as suggestions when nothing is typed.
-    pub recent: &'a [HistoryRow],
     /// Conversions matching the query.
     pub found: &'a [HistoryRow],
     pub history_total: u32,
@@ -256,15 +254,13 @@ pub fn items(c: &Ctx, query: &str) -> Vec<PaletteItem> {
         if let Some(b) = banner(c) {
             sections.push(("", vec![b]));
         }
-        let mut suggestions = vec![convert];
-        suggestions.extend(c.recent.iter().take(4).map(conversion));
-        sections.push(("Suggestions", suggestions));
+        sections.push(("", vec![convert]));
         sections.push(("Settings", pages(c)));
         sections.push(("Formats", families(c)));
         sections.push(("Commands", commands(c)));
     } else {
         let keep = |v: Vec<Entry>| v.into_iter().filter(|e| e.matches(&terms)).collect::<Vec<_>>();
-        sections.push(("Suggestions", keep(vec![convert])));
+        sections.push(("", keep(vec![convert])));
         // the history search already matched these
         sections.push(("Conversions", c.found.iter().take(6).map(conversion).collect()));
         let mut s = keep(pages(c));
@@ -306,14 +302,13 @@ fn s(v: impl Into<SharedString>) -> SharedString {
 mod tests {
     use super::*;
 
-    fn ctx<'a>(st: &'a Settings, recent: &'a [HistoryRow], found: &'a [HistoryRow], fam: &'a [Family]) -> Ctx<'a> {
+    fn ctx<'a>(st: &'a Settings, found: &'a [HistoryRow], fam: &'a [Family]) -> Ctx<'a> {
         Ctx {
             version: "2.2.0",
             shortcut: "Super+Shift+C",
             banner: Banner::None,
-            recent,
             found,
-            history_total: recent.len() as u32,
+            history_total: 2,
             tools: (2, 3),
             settings: st,
             output_folder: "",
@@ -343,52 +338,61 @@ mod tests {
     #[test]
     fn home_has_sections_in_order() {
         let st = Settings::default();
-        let recent = [row("a.pdf", true), row("b.pdf", false)];
         let fam = [Family { name: "Documents", icon: "document", routes: 10, examples: "PDF · DOCX".into() }];
-        let items = items(&ctx(&st, &recent, &[], &fam), "");
+        let items = items(&ctx(&st, &[], &fam), "");
         let headers: Vec<_> = items.iter().filter(|i| !i.header.is_empty()).map(|i| i.header.to_string()).collect();
-        assert_eq!(headers, ["Suggestions", "Settings", "Formats", "Commands"]);
+        assert_eq!(headers, ["Settings", "Formats", "Commands"]);
         assert_eq!(items[0].title, "Convert Files…");
-        assert_eq!(items[1].action, "open");
-        assert_eq!(items[1].arg, "/tmp/out.png");
-        assert_eq!(items[1].subtitle, "PDF → PNG", "output name is dropped from the route");
-        assert_eq!(items[2].action, "page", "a failed conversion opens History");
-        assert_eq!(items[2].tone, "error");
-        assert_eq!(items.last().unwrap().headers, 4);
+        assert_eq!(items[0].header, "", "Convert Files has no section title");
+        assert_eq!(items[1].header, "Settings");
+        assert_eq!(items.last().unwrap().headers, 3);
         // individual settings only show up when searching
         assert!(!titles(&items).contains(&"Image quality".to_string()));
     }
 
     #[test]
+    fn search_shows_conversions() {
+        let st = Settings::default();
+        let found = [row("a.pdf", true), row("b.pdf", false)];
+        let items = items(&ctx(&st, &found, &[]), "pdf");
+        assert_eq!(items[0].header, "Conversions");
+        assert_eq!(items[0].action, "open");
+        assert_eq!(items[0].arg, "/tmp/out.png");
+        assert_eq!(items[0].subtitle, "PDF → PNG", "output name is dropped from the route");
+        assert_eq!(items[1].action, "page", "a failed conversion opens History");
+        assert_eq!(items[1].tone, "error");
+    }
+
+    #[test]
     fn banner_comes_first_without_a_header() {
         let st = Settings::default();
-        let mut c = ctx(&st, &[], &[], &[]);
+        let mut c = ctx(&st, &[], &[]);
         c.banner = Banner::Update { latest: "2.3.0".into(), current: "2.2.0".into() };
         let items = items(&c, "");
         assert_eq!(items[0].title, "Nutshell 2.3.0 is available");
         assert_eq!(items[0].header, "");
         assert_eq!(items[0].headers, 0);
-        assert_eq!(items[1].header, "Suggestions");
+        assert_eq!(items[1].title, "Convert Files…");
     }
 
     #[test]
     fn search_finds_settings_by_keyword_and_all_terms() {
         let st = Settings::default();
         let found = [row("report.pdf", true)];
-        let c = ctx(&st, &[], &found, &[]);
+        let c = ctx(&st, &found, &[]);
         let t = titles(&items(&c, "webp"));
         assert_eq!(t, ["report.pdf", "Image quality"]);
         let t = titles(&items(&c, "DARK"));
         assert!(t.contains(&"Appearance".to_string()), "{t:?}");
         let t = titles(&items(&c, "pdf size"));
         assert!(t.contains(&"PDF page size".to_string()) && !t.contains(&"PDF to image resolution".to_string()), "{t:?}");
-        assert_eq!(items(&ctx(&st, &[], &[], &[]), "zzzz-nothing").len(), 0);
+        assert_eq!(items(&ctx(&st, &[], &[]), "zzzz-nothing").len(), 0);
     }
 
     #[test]
     fn headers_count_only_non_empty_sections() {
         let st = Settings::default();
-        let c = ctx(&st, &[], &[], &[]);
+        let c = ctx(&st, &[], &[]);
         let items = items(&c, "quit");
         // a setting mentions quitting too, so two sections
         assert_eq!(titles(&items), ["Keep running in the background", "Quit Nutshell"]);

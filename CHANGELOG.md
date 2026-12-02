@@ -8,9 +8,9 @@ All notable changes to Nutshell are documented here. The format follows
 
 ### Changed
 - **The application window is a command center.** Opening Nutshell shows
-  one search field and a list: suggestions (Convert Files… and your latest
-  conversions), the settings pages, the format families and commands such
-  as Check for Updates, Restart and Quit. Type to search settings (for
+  one search field and a list: Convert Files…, the settings pages, the
+  format families and commands such as Check for Updates, Restart and
+  Quit. Type to search settings (for
   example "webp" or "dark"), your conversion history, formats and commands;
   ↑/↓ move, ↵ runs the highlighted row, Esc clears the search or goes back,
   Ctrl+O chooses files to convert.

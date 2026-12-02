@@ -308,7 +308,6 @@ fn main() {
                 version: env!("CARGO_PKG_VERSION"),
                 shortcut: "Super+Shift+C",
                 banner,
-                recent: &rows,
                 found,
                 history_total: rows.len() as u32,
                 tools: (1, 2),

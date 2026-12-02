@@ -20,8 +20,7 @@ use crate::palette::{self, Banner, Family};
 use crate::{ConflictRow, HistoryRow, Prefs, SettingsWindow, Theme, ToolRow};
 
 const HISTORY_PAGE: u32 = 50;
-/// Recent conversions suggested on the home view, and search hits shown there.
-const RECENT: u32 = 4;
+/// Conversions shown on the home view when the search matches them.
 const FOUND: u32 = 6;
 const UPDATE_INTERVAL: Duration = Duration::from_secs(6 * 3600);
 
@@ -577,19 +576,17 @@ pub fn refresh_palette(app: &Rc<App>) {
         return;
     }
     let query = app.updates.borrow().palette_query.clone();
-    let (recent, found, total) = {
+    let (found, total) = {
         let guard = app.history.lock().unwrap();
         match guard.as_ref() {
             Some(h) => (
-                h.list(RECENT, 0).unwrap_or_default(),
                 if query.is_empty() { vec![] } else { h.search(&query, FOUND, 0).unwrap_or_default() },
                 h.count().unwrap_or(0),
             ),
-            None => (vec![], vec![], 0),
+            None => (vec![], 0),
         }
     };
     let now = chrono::Local::now();
-    let recent: Vec<HistoryRow> = recent.iter().map(|e| history_row(e, now)).collect();
     let found: Vec<HistoryRow> = found.iter().map(|e| history_row(e, now)).collect();
     let settings = app.settings.borrow().clone();
     let output_folder = settings.output_dir.as_deref().map(tildify).unwrap_or_default();
@@ -607,7 +604,6 @@ pub fn refresh_palette(app: &Rc<App>) {
         version: updater::CURRENT_VERSION,
         shortcut: &settings.shortcut,
         banner,
-        recent: &recent,
         found: &found,
         history_total: total,
         tools: app.updates.borrow().tools,
