@@ -102,8 +102,9 @@ repository before it expires, or `apt update` starts failing for users.
 5. **Publish the GitHub release** (the manifest URL the app polls is
    `…/releases/latest/download/latest.json`, so the release must be marked
    _latest_ and contain `latest.json`):
-   Build it with `scripts/release.sh X.Y.Z --skip-windows`: the Windows
-   installer comes from CI in the next step.
+   `scripts/release.sh` builds and signs the Windows installer too (when
+   `makensis` is installed), so the release starts with the .deb, the .exe
+   and a `latest.json` that lists both; CI adds the macOS app.
    ```sh
    git tag -s vX.Y.Z -m "Nutshell X.Y.Z" && git push origin vX.Y.Z
    gh release create vX.Y.Z release/X.Y.Z/* --title "Nutshell X.Y.Z" \
@@ -118,8 +119,8 @@ repository before it expires, or `apt update` starts failing for users.
    them, adds `windows-x86_64-nsis`, `darwin-aarch64-dmg` and
    `darwin-x86_64-dmg` to `latest.json`, regenerates and re-signs
    `SHA256SUMS`, and checks the result with the updater's own test before
-   uploading. Without the secrets the installers are attached unsigned (the
-   in-app updater then doesn't offer them on Windows):
+   uploading. Without the secrets, installers not already on the release are
+   attached unsigned; ones release.sh signed are left as they are:
    ```sh
    gh secret set NUTSHELL_SIGN_KEY < ~/.config/nutshell-release/nutshell-release.key
    gh secret set NUTSHELL_SIGN_PASSWORD < ~/.config/nutshell-release/nutshell-release.key.password

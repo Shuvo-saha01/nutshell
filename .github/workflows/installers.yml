@@ -8,7 +8,9 @@ name: installers
 # secret key file) and NUTSHELL_SIGN_PASSWORD set, the installers are signed,
 # added to latest.json (so the in-app updater offers them) and SHA256SUMS is
 # regenerated and re-signed. Without them the installers are attached
-# unsigned, with checksums in SHA256SUMS-installers.txt.
+# unsigned, with checksums in SHA256SUMS-installers.txt, except those that
+# scripts/release.sh already built, signed and attached (normally the
+# Windows installer), which are left untouched.
 #
 # Run it by hand (Actions → installers → Run workflow) to rebuild a release's
 # installers, or with an empty tag to build from the selected branch without
@@ -109,9 +111,21 @@ jobs:
           ls -l
           EXE="$(ls *.exe)"; DMG="$(ls *.dmg)"
           if [ -z "$SIGN_KEY" ]; then
-            echo "::warning::NUTSHELL_SIGN_KEY is not set: attaching unsigned installers; the in-app updater won't offer them"
-            sha256sum "$EXE" "$DMG" > SHA256SUMS-installers.txt
-            gh release upload "$TAG" "$EXE" "$DMG" SHA256SUMS-installers.txt --clobber --repo "$GITHUB_REPOSITORY"
+            # Never replace an installer that scripts/release.sh already signed
+            # and listed in latest.json: its signature would no longer match.
+            EXISTING="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+            UPLOAD=()
+            for f in "$EXE" "$DMG"; do
+              if grep -qxF "$f" <<<"$EXISTING"; then
+                echo "$f is already attached (signed by release.sh); keeping it"
+              else
+                UPLOAD+=("$f")
+              fi
+            done
+            [ ${#UPLOAD[@]} -gt 0 ] || exit 0
+            echo "::warning::NUTSHELL_SIGN_KEY is not set: attaching ${UPLOAD[*]} unsigned; the in-app updater won't offer them"
+            sha256sum "${UPLOAD[@]}" > SHA256SUMS-installers.txt
+            gh release upload "$TAG" "${UPLOAD[@]}" SHA256SUMS-installers.txt --clobber --repo "$GITHUB_REPOSITORY"
             exit 0
           fi
           umask 077
