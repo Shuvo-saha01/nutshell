@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::conversion::process::{self, Spec};
-use crate::conversion::{ConvertError, Ctx, Produced};
+use crate::conversion::{ConvertError, ConvertOptions, Ctx, Level, Produced};
 use crate::formats;
 
 /// Encoder arguments for each output container.
@@ -96,6 +96,13 @@ pub async fn convert(ctx: &Ctx, input: &Path, from: &str, to: &str) -> Result<Ve
     if formats::is_audio(to) && !has_audio(ctx, input).await {
         return Err(ConvertError::InvalidInput("This file has no audio track to extract.".into()));
     }
+    let args: Vec<OsString> = codec_args(from, to).into_iter().map(OsString::from).collect();
+    encode(ctx, input, to, args, total, format!("Encoding {}", to.to_uppercase())).await
+}
+
+/// Run FFmpeg with `codec` arguments into `out.<to>` in the work dir,
+/// reporting progress against the source's duration.
+async fn encode(ctx: &Ctx, input: &Path, to: &str, codec: Vec<OsString>, total: Option<f64>, label: String) -> Result<Vec<Produced>, ConvertError> {
     let out = ctx.work.join(format!("out.{to}"));
     let mut args: Vec<OsString> = ["-hide_banner", "-nostdin", "-nostats", "-loglevel", "error", "-progress", "pipe:1", "-i"]
         .iter()
@@ -103,11 +110,10 @@ pub async fn convert(ctx: &Ctx, input: &Path, from: &str, to: &str) -> Result<Ve
         .collect();
     args.push(input.as_os_str().to_owned());
     args.extend(["-map_metadata", "0", "-threads", "0"].iter().map(OsString::from));
-    args.extend(codec_args(from, to).into_iter().map(OsString::from));
+    args.extend(codec);
     args.push("-n".into());
     args.push(out.as_os_str().to_owned());
 
-    let label = format!("Encoding {}", to.to_uppercase());
     ctx.report(Some(0.0), label.clone());
     let progress = ctx.progress.clone();
     let res = process::run(
@@ -132,6 +138,62 @@ pub async fn convert(ctx: &Ctx, input: &Path, from: &str, to: &str) -> Result<Ve
     Ok(Produced::single(out))
 }
 
+/// Scale filter limiting the video's short side to `max` pixels (portrait
+/// videos included), never enlarging, with even dimensions for H.264/VP9.
+pub fn size_filter(max: Option<u32>) -> String {
+    match max {
+        None => "scale=trunc(iw/2)*2:trunc(ih/2)*2".into(),
+        Some(m) => format!(
+            "scale=w='if(gte(iw,ih),-2,min({m},trunc(iw/2)*2))':h='if(gte(iw,ih),min({m},trunc(ih/2)*2),-2)'"
+        ),
+    }
+}
+
+/// Encoder arguments for making a video smaller in its own container.
+pub fn compress_args(container: &str, level: Level, max_side: Option<u32>) -> Vec<String> {
+    let i = match level {
+        Level::Light => 0,
+        Level::Balanced => 1,
+        Level::Strong => 2,
+    };
+    let s = |v: &str| v.to_string();
+    let mut a = vec![s("-vf"), size_filter(max_side)];
+    match container {
+        "webm" => {
+            let crf = ["33", "38", "43"][i];
+            a.extend(["-c:v", "libvpx-vp9", "-crf", crf, "-b:v", "0", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4"].map(s));
+            a.extend(["-pix_fmt", "yuv420p", "-c:a", "libopus", "-b:a", ["112k", "96k", "64k"][i]].map(s));
+        }
+        "avi" => {
+            a.extend(["-c:v", "mpeg4", "-q:v", ["4", "6", "9"][i], "-c:a", "libmp3lame", "-b:a", ["160k", "128k", "96k"][i]].map(s));
+        }
+        _ => {
+            let crf = ["23", "27", "31"][i];
+            a.extend(["-c:v", "libx264", "-preset", "medium", "-crf", crf, "-pix_fmt", "yuv420p"].map(s));
+            a.extend(["-c:a", "aac", "-b:a", ["128k", "112k", "96k"][i]].map(s));
+            if container != "mkv" {
+                a.extend(["-movflags", "+faststart"].map(s));
+            }
+        }
+    }
+    a
+}
+
+pub async fn compress(ctx: &Ctx, input: &Path, container: &str, opts: &ConvertOptions) -> Result<Vec<Produced>, ConvertError> {
+    ctx.report(None, "Analysing video");
+    let total = duration(ctx, input).await?;
+    let max_side = opts.video_size.as_deref().and_then(|v| v.parse::<u32>().ok()).filter(|&v| v >= 144);
+    let args = compress_args(container, opts.level(), max_side).into_iter().map(OsString::from).collect();
+    let produced = encode(ctx, input, container, args, total, "Compressing video".into()).await?;
+    let (before, after) = (std::fs::metadata(input)?.len(), std::fs::metadata(&produced[0].path)?.len());
+    if after >= before {
+        return Err(ConvertError::NotSmaller(
+            "This video is already compact; Nutshell couldn't make it smaller. Try a smaller size or the Strong level.".into(),
+        ));
+    }
+    Ok(produced)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,6 +202,16 @@ mod tests {
     fn audio_targets_drop_video() {
         assert_eq!(codec_args("mp4", "mp3")[0], "-vn");
         assert!(!codec_args("mp4", "mp4").contains(&"-vn"));
+    }
+
+    #[test]
+    fn compression_presets() {
+        let a = compress_args("mp4", Level::Balanced, Some(720));
+        assert!(a.contains(&"libx264".to_string()) && a.contains(&"27".to_string()));
+        assert!(a[1].contains("min(720"));
+        let w = compress_args("webm", Level::Strong, None);
+        assert!(w.contains(&"libvpx-vp9".to_string()) && w.contains(&"43".to_string()));
+        assert!(!compress_args("mkv", Level::Light, None).contains(&"+faststart".to_string()));
     }
 
     #[test]

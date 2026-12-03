@@ -12,6 +12,9 @@ pub enum ConvertError {
     Unsupported { from: String, to: String },
     #[error("{0}")]
     InvalidInput(String),
+    /// The operation would not make the file any smaller.
+    #[error("{0}")]
+    NotSmaller(String),
     #[error("{message}")]
     Engine { message: String, detail: String },
     #[error("The conversion was cancelled.")]
@@ -34,6 +37,7 @@ impl ConvertError {
             ConvertError::MissingTool(_) => "missing_tool",
             ConvertError::Unsupported { .. } => "unsupported",
             ConvertError::InvalidInput(_) => "invalid_input",
+            ConvertError::NotSmaller(_) => "not_smaller",
             ConvertError::Engine { .. } => "engine",
             ConvertError::Cancelled => "cancelled",
             ConvertError::TimedOut => "timeout",

@@ -146,6 +146,9 @@ fn sniff_binary(head: &[u8], file: &mut File) -> Option<&'static str> {
     if head.starts_with(b"PK\x03\x04") {
         return sniff_zip(file);
     }
+    if let Some(f) = sniff_heif(head) {
+        return Some(f);
+    }
     let kind = infer::get(head)?;
     Some(match kind.mime_type() {
         "image/png" => "png",
@@ -171,6 +174,27 @@ fn sniff_binary(head: &[u8], file: &mut File) -> Option<&'static str> {
         "application/rtf" => "rtf",
         _ => return None,
     })
+}
+
+/// HEIF still images (HEIC photos, AVIF) by the brands of their `ftyp` box.
+/// MP4/QuickTime files share the box but never carry these brands.
+fn sniff_heif(head: &[u8]) -> Option<&'static str> {
+    if head.len() < 16 || &head[4..8] != b"ftyp" {
+        return None;
+    }
+    let size = u32::from_be_bytes(head[0..4].try_into().ok()?) as usize;
+    let end = size.clamp(16, head.len());
+    // major brand, minor version, then compatible brands
+    let (compatible, _) = head[16..end].as_chunks::<4>();
+    let brands: Vec<&[u8]> = std::iter::once(&head[8..12]).chain(compatible.iter().map(|b| &b[..])).collect();
+    let has = |names: &[&[u8]]| brands.iter().any(|b| names.contains(b));
+    if has(&[b"avif", b"avis"]) {
+        Some("avif")
+    } else if has(&[b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1"]) {
+        Some("heic")
+    } else {
+        None
+    }
 }
 
 /// Distinguish OOXML / ODF / EPUB documents by peeking inside the ZIP.
@@ -266,6 +290,34 @@ mod tests {
     fn binary_unknown_is_unsupported() {
         let (_d, p) = write("blob.bin", &[0u8, 1, 2, 3, 0, 0, 7]);
         assert_eq!(detect(&p).unwrap_err(), DetectError::Unsupported);
+    }
+
+    fn ftyp(major: &[u8; 4], compat: &[&[u8; 4]]) -> Vec<u8> {
+        let size = 16 + 4 * compat.len();
+        let mut b = (size as u32).to_be_bytes().to_vec();
+        b.extend_from_slice(b"ftyp");
+        b.extend_from_slice(major);
+        b.extend_from_slice(&[0, 0, 0, 0]);
+        for c in compat {
+            b.extend_from_slice(*c);
+        }
+        b.extend_from_slice(&[0, 0, 0, 8, b'm', b'e', b't', b'a']);
+        b
+    }
+
+    #[test]
+    fn heif_brands() {
+        let (_d, p) = write("IMG_0001.HEIC", &ftyp(b"heic", &[b"mif1", b"heic"]));
+        assert_eq!(detect(&p).unwrap().format, "heic");
+        let (_d, p) = write("x.avif", &ftyp(b"avif", &[b"mif1", b"miaf"]));
+        assert_eq!(detect(&p).unwrap().format, "avif");
+        // generic HEIF major brand with AVIF content
+        let (_d, p) = write("y.heif", &ftyp(b"mif1", &[b"avif", b"mif1"]));
+        let d = detect(&p).unwrap();
+        assert_eq!((d.format, d.mismatch), ("avif", true));
+        // an MP4 is not mistaken for HEIF
+        let (_d, p) = write("v.mp4", &ftyp(b"isom", &[b"isom", b"iso2", b"mp41"]));
+        assert_ne!(detect(&p).map(|d| d.format).unwrap_or(""), "heic");
     }
 
     #[test]

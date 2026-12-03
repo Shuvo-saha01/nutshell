@@ -85,6 +85,10 @@ strip --remove-section=.comment "$STAGE/usr/bin/nutshell" 2>/dev/null || true
 install -Dm644 integrations/linux/nutshell.desktop "$STAGE/usr/share/applications/$APP_ID.desktop"
 install -Dm644 "integrations/linux/$APP_ID.metainfo.xml" "$STAGE/usr/share/metainfo/$APP_ID.metainfo.xml"
 install -Dm644 integrations/linux/nautilus/nutshell.py "$STAGE/usr/share/nautilus-python/extensions/nutshell.py"
+# Right-click menus of Dolphin (KDE Frameworks 6 and 5) and Nemo
+install -Dm644 integrations/linux/dolphin/nutshell-convert.desktop "$STAGE/usr/share/kio/servicemenus/nutshell-convert.desktop"
+install -Dm644 integrations/linux/dolphin/nutshell-convert.desktop "$STAGE/usr/share/kservices5/ServiceMenus/nutshell-convert.desktop"
+install -Dm644 integrations/linux/nemo/nutshell-convert.nemo_action "$STAGE/usr/share/nemo/actions/nutshell-convert.nemo_action"
 
 ICONS="$STAGE/usr/share/icons/hicolor"
 # Generated from assets/icon-source.png by scripts/make-icons.py. The artwork
@@ -225,7 +229,7 @@ Architecture: $ARCH
 Maintainer: $MAINTAINER
 Installed-Size: $INSTALLED_SIZE
 Depends: $DEPENDS
-Recommends: libreoffice-writer, libreoffice-calc, libreoffice-impress, libreoffice-draw, ffmpeg, python3-nautilus
+Recommends: libreoffice-writer, libreoffice-calc, libreoffice-impress, libreoffice-draw, ffmpeg, python3-nautilus, ghostscript, libheif-examples, libheif-plugin-libde265, libheif-plugin-dav1d
 Section: utils
 Priority: optional
 Homepage: $HOMEPAGE

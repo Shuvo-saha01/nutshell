@@ -1,5 +1,7 @@
 // The shortcut menu: a ring of four translucent segments around the selected
 // file — up to three formats (top, left, right) and "More formats" below.
+// Where a file can be made smaller (images, video, PDF) the right segment is
+// the size petal instead: it opens a short list of sizes that apply at once.
 //
 //            ______________
 //            \    PNG     /
@@ -144,7 +146,7 @@ component MoreList inherits Floating {
                             selection-background-color: Theme.accent-soft;
                             selection-foreground-color: Theme.text;
                             accessible-role: combobox;
-                            accessible-label: "Search formats";
+                            accessible-label: "Search formats and tools";
                             accessible-expanded: true;
                             edited => { ConvertState.search-edited(self.text); }
                         }
@@ -152,7 +154,7 @@ component MoreList inherits Floating {
                     if ConvertState.search == "": Text {
                         width: parent.width;
                         height: parent.height;
-                        text: "Search formats";
+                        text: "Search formats and tools";
                         color: Theme.text-3;
                         font-size: Theme.font-md;
                         horizontal-alignment: left;
@@ -168,7 +170,7 @@ component MoreList inherits Floating {
         }
         if ConvertState.rows.length == 0: Text {
             height: 48px;
-            text: "No format matches “" + ConvertState.search + "”";
+            text: "Nothing matches “" + ConvertState.search + "”";
             color: Theme.text-3;
             font-size: Theme.font-sm;
             horizontal-alignment: center;
@@ -199,7 +201,7 @@ component MoreList inherits Floating {
                         padding-right: 8px;
                         spacing: 8px;
                         Text {
-                            width: 44px;
+                            width: 64px;
                             text: row.label;
                             color: active && row.available ? Theme.accent-text : Theme.text;
                             font-size: Theme.font-md;
@@ -220,6 +222,65 @@ component MoreList inherits Floating {
                         mouse-cursor: pointer;
                         clicked => { root.picked(row.id); }
                     }
+                }
+            }
+        }
+    }
+}
+
+// The size petal's list: ready-made sizes, each applied with one click.
+component SizeList inherits Floating {
+    callback picked(string);
+    out property <length> row-h: 34px;
+    width: 284px;
+    height: lay.preferred-height;
+    clip: true;
+    lay := VerticalLayout {
+        padding-top: 6px;
+        padding-bottom: 4px;
+        HorizontalLayout {
+            padding-left: 12px;
+            height: 20px;
+            Text {
+                text: ConvertState.size-title;
+                color: Theme.text-3;
+                font-size: Theme.font-xs;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+        for row[i] in ConvertState.size-rows: Rectangle {
+            height: root.row-h;
+            property <bool> active: i == ConvertState.size-active;
+            Rectangle {
+                x: 4px;
+                width: parent.width - 8px;
+                border-radius: Theme.radius-sm - 1px;
+                background: active || ta.has-hover ? Theme.accent-soft : transparent;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 8px;
+                    Text {
+                        width: 88px;
+                        text: row.label;
+                        color: active ? Theme.accent-text : Theme.text;
+                        font-size: Theme.font-md;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: row.note;
+                        color: Theme.text-3;
+                        font-size: Theme.font-sm;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+                ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.picked(row.id); }
                 }
             }
         }
@@ -267,7 +328,7 @@ export component Ring inherits Rectangle {
     out property <length> center-y: tt + gap + ch / 2;
 
     width: ring-w;
-    height: max(ring-h, ConvertState.picker-open ? ring-box-h + 6px + more.height : 0px);
+    height: max(ring-h, ConvertState.picker-open ? ring-box-h + 6px + more.height : ConvertState.size-open ? ring-box-h + 6px + sizes.height : 0px);
 
     // card index for a position, or -1
     pure function slot(pos: string) -> int {
@@ -282,7 +343,15 @@ export component Ring inherits Rectangle {
         return i == 0 ? "top" : i == 1 ? "left" : "right";
     }
 
+    function toggle-sizes(i: int) {
+        ConvertState.focus-slot = i;
+        if (ConvertState.picker-open) { close-more(); }
+        ConvertState.size-active = 0;
+        ConvertState.size-open = !ConvertState.size-open;
+        keys.focus();
+    }
     function open-more(text: string) {
+        ConvertState.size-open = false;
         ConvertState.focus-slot = more-slot;
         ConvertState.picker-open = true;
         ConvertState.search = text;
@@ -299,7 +368,8 @@ export component Ring inherits Rectangle {
         keys.focus();
     }
     function activate(i: int) {
-        if (i >= 0 && i < n) { ConvertState.choose(ConvertState.cards[i].id); }
+        if (i >= 0 && i < n && ConvertState.cards[i].expands) { toggle-sizes(i); }
+        else if (i >= 0 && i < n) { ConvertState.choose(ConvertState.cards[i].id); }
         else if (i == more-slot && i >= 0) {
             if (ConvertState.picker-open) { close-more(); } else { open-more(""); }
         }
@@ -350,6 +420,18 @@ export component Ring inherits Rectangle {
                 return accept;
             }
             if (event.modifiers.control || event.modifiers.alt || event.modifiers.meta) { return reject; }
+            // The size list is open: arrows pick a size, Enter applies it.
+            if (ConvertState.size-open) {
+                let count = ConvertState.size-rows.length;
+                if (event.text == Key.Escape) { ConvertState.size-open = false; return accept; }
+                if (event.text == Key.DownArrow && count > 0) { ConvertState.size-active = mod(ConvertState.size-active + 1, count); return accept; }
+                if (event.text == Key.UpArrow && count > 0) { ConvertState.size-active = mod(ConvertState.size-active + count - 1, count); return accept; }
+                if ((event.text == Key.Return || event.text == " ") && ConvertState.size-active < count) {
+                    ConvertState.choose-size(ConvertState.size-rows[ConvertState.size-active].id);
+                    return accept;
+                }
+                if (event.text == Key.LeftArrow || event.text == Key.Tab || event.text == Key.Backtab) { ConvertState.size-open = false; }
+            }
             if (event.text == Key.Escape) { ConvertState.close(); return accept; }
             if (event.text == Key.Return || event.text == " ") { root.activate(ConvertState.focus-slot); return accept; }
             if (event.text == Key.UpArrow) {
@@ -372,7 +454,7 @@ export component Ring inherits Rectangle {
             }
             if (event.text == "1" || event.text == "2" || event.text == "3") {
                 let i = event.text == "1" ? 0 : event.text == "2" ? 1 : 2;
-                if (i < root.n) { ConvertState.choose(ConvertState.cards[i].id); }
+                if (i < root.n) { root.activate(i); }
                 return accept;
             }
             // A letter starts a search in "More formats".
@@ -460,12 +542,14 @@ export component Ring inherits Rectangle {
         hit-x: pos == "top" ? root.ts : 0px;
         hit-width: pos == "top" ? root.ring-w - 2 * root.ts : root.ts;
         focused: ConvertState.focus-slot == i;
-        accessible-label: "Convert to " + card.label;
-        clicked => { ConvertState.choose(card.id); }
+        open: card.expands && ConvertState.size-open;
+        accessible-label: card.expands ? card.label : "Convert to " + card.label;
+        accessible-expanded: card.expands && ConvertState.size-open;
+        clicked => { root.activate(i); }
         hover-changed(h) => {
             if (h) { ConvertState.hover-slot = i; } else if (ConvertState.hover-slot == i) { ConvertState.hover-slot = -1; }
         }
-        Text {
+        if !card.expands: Text {
             // side segments: centred on their straight inner part
             x: pos == "top" ? 0px : pos == "left" ? 4px : 2px;
             width: pos == "top" ? parent.width : parent.width - 6px;
@@ -478,6 +562,29 @@ export component Ring inherits Rectangle {
             horizontal-alignment: center;
             vertical-alignment: center;
             overflow: elide;
+        }
+        // the size petal: its label over a chevron
+        if card.expands: VerticalLayout {
+            x: pos == "top" ? 0px : pos == "left" ? 4px : 2px;
+            width: pos == "top" ? parent.width : parent.width - 6px;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: card.label;
+                color: Theme.text;
+                font-size: Theme.font-md;
+                font-weight: 600;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                alignment: center;
+                Icon {
+                    source: @image-url("icons/chevron-down.svg");
+                    size: 13px;
+                    transform-rotation: ConvertState.size-open ? 180deg : 0deg;
+                }
+            }
         }
     }
 
@@ -498,14 +605,14 @@ export component Ring inherits Rectangle {
         hit-width: root.ring-w - 2 * root.ts;
         focused: root.more-focused;
         open: ConvertState.picker-open;
-        accessible-label: "More formats";
+        accessible-label: "Formats and tools";
         accessible-expanded: ConvertState.picker-open;
         clicked => { root.activate(root.more-slot); }
         HorizontalLayout {
             alignment: center;
             spacing: 6px;
             Text {
-                text: "More formats";
+                text: "Formats & tools";
                 color: Theme.text-2;
                 font-size: Theme.font-md;
                 vertical-alignment: center;
@@ -538,6 +645,13 @@ export component Ring inherits Rectangle {
             horizontal-alignment: center;
             vertical-alignment: root.alert != "" ? center : top;
         }
+    }
+
+    sizes := SizeList {
+        visible: ConvertState.size-open;
+        x: (root.width - self.width) / 2;
+        y: root.ring-box-h + 6px;
+        picked(id) => { ConvertState.choose-size(id); }
     }
 
     more := MoreList {

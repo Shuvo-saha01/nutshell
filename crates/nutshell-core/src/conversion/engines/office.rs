@@ -113,13 +113,7 @@ pub fn csv_separator_code(input: &Path) -> u8 {
     crate::conversion::engines::sheet::sniff_delimiter(input)
 }
 
-pub async fn convert(ctx: &Ctx, input: &Path, from: &str, to: &str) -> Result<Vec<Produced>, ConvertError> {
-    let outdir = ctx.subdir(&format!("office-{to}"))?;
-    ctx.report(None, "Waiting for LibreOffice");
-    let _guard = LOCK.lock().await;
-    ctx.check()?;
-    ctx.report(None, "Converting with LibreOffice");
-
+fn base_args(from: &str, to: &str, input: &Path, outdir: &Path) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec![
         format!("-env:UserInstallation={}", profile_url()).into(),
         "--headless".into(),
@@ -135,29 +129,112 @@ pub async fn convert(ctx: &Ctx, input: &Path, from: &str, to: &str) -> Result<Ve
         args.push(format!("--infilter={f}").into());
     }
     args.push("--outdir".into());
-    args.push(outdir.clone().into());
-    args.push(input.as_os_str().to_owned());
+    args.push(outdir.into());
+    args
+}
 
-    let spec = Spec::new("soffice").args(args).timeout(Duration::from_secs(15 * 60)).cwd(&ctx.work);
+fn spec(args: Vec<OsString>, work: &Path, timeout: Duration) -> Spec<'_> {
+    let spec = Spec::new("soffice").args(args).timeout(timeout).cwd(work);
     // Headless rendering without a display server; Windows has only its own
     // VCL backend and needs no display.
     #[cfg(unix)]
     let spec = spec.env("SAL_USE_VCLPLUGIN", "svp");
-    let out = process::run(spec, &ctx.cancel, |_| {}).await?;
+    spec
+}
+
+fn failure_message(stderr: &str) -> &'static str {
+    if stderr.contains("password") || stderr.contains("Password") {
+        "This document is password-protected. Remove the password and try again."
+    } else {
+        "LibreOffice couldn't convert this file. It may be damaged, password-protected, or use features LibreOffice can't read."
+    }
+}
+
+pub async fn convert(ctx: &Ctx, input: &Path, from: &str, to: &str) -> Result<Vec<Produced>, ConvertError> {
+    let outdir = ctx.subdir(&format!("office-{to}"))?;
+    ctx.report(None, "Waiting for LibreOffice");
+    let _guard = LOCK.lock().await;
+    ctx.check()?;
+    ctx.report(None, "Converting with LibreOffice");
+
+    let mut args = base_args(from, to, input, &outdir);
+    args.push(input.as_os_str().to_owned());
+    let out = process::run(spec(args, &ctx.work, Duration::from_secs(15 * 60)), &ctx.cancel, |_| {}).await?;
 
     let produced = find_output(&outdir, to);
     match produced {
         Some(p) if std::fs::metadata(&p).map(|m| m.len() > 0).unwrap_or(false) => Ok(Produced::single(p)),
         _ => {
             let tail = process::tail(&out.stderr);
-            let message = if tail.contains("password") || tail.contains("Password") {
-                "This document is password-protected. Remove the password and try again."
-            } else {
-                "LibreOffice couldn't convert this file. It may be damaged, password-protected, or use features LibreOffice can't read."
-            };
-            Err(ConvertError::engine(message, format!("exit={:?} {tail}", out.status.code())))
+            Err(ConvertError::engine(failure_message(&tail), format!("exit={:?} {tail}", out.status.code())))
         }
     }
+}
+
+/// Sources that can share one LibreOffice run: the import filter must not
+/// depend on the file (CSV's depends on its separator).
+pub fn batchable(from: &str) -> bool {
+    from != "csv"
+}
+
+/// Split `group` (indexes into `inputs`) into chunks whose file names are
+/// unique: LibreOffice names each output after its input, in one folder.
+pub fn unique_stem_chunks(inputs: &[PathBuf], group: &[usize]) -> Vec<Vec<usize>> {
+    let stem = |i: usize| inputs[i].file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let mut chunks: Vec<(std::collections::HashSet<String>, Vec<usize>)> = vec![];
+    for &i in group {
+        let key = stem(i);
+        match chunks.iter_mut().find(|(names, _)| !names.contains(&key)) {
+            Some((names, members)) => {
+                names.insert(key);
+                members.push(i);
+            }
+            None => chunks.push(([key].into_iter().collect(), vec![i])),
+        }
+    }
+    chunks.into_iter().map(|(_, m)| m).filter(|m| !m.is_empty()).collect()
+}
+
+/// Convert several files of the same format with a single LibreOffice run
+/// (starting LibreOffice takes seconds). Returns each input's output, or
+/// None where LibreOffice produced nothing for it. Inputs must have unique
+/// file stems (see [`unique_stem_chunks`]).
+pub async fn convert_many(ctx: &Ctx, inputs: &[PathBuf], from: &str, to: &str) -> Result<Vec<Option<PathBuf>>, ConvertError> {
+    let outdir = ctx.subdir(&format!("office-batch-{to}"))?;
+    ctx.report(Some(0.0), "Waiting for LibreOffice");
+    let _guard = LOCK.lock().await;
+    ctx.check()?;
+    let n = inputs.len();
+    ctx.report(Some(0.0), format!("Converting {n} files with LibreOffice"));
+
+    let mut args = base_args(from, to, &inputs[0], &outdir);
+    args.extend(inputs.iter().map(|p| p.as_os_str().to_owned()));
+    let timeout = Duration::from_secs(15 * 60 + 5 * 60 * n.saturating_sub(1) as u64);
+    let mut done = 0usize;
+    let progress = ctx.progress.clone();
+    let out = process::run(spec(args, &ctx.work, timeout), &ctx.cancel, |line| {
+        // "convert /a/b.docx as a Writer document -> /out/b.pdf using filter : …"
+        if line.starts_with("convert ") {
+            done += 1;
+            progress(crate::conversion::Progress {
+                fraction: Some(done as f32 / n as f32 * 0.95),
+                stage: format!("Converting with LibreOffice ({done} of {n})"),
+            });
+        }
+    })
+    .await?;
+    if !out.status.success() {
+        log::info!("LibreOffice batch exit={:?} {}", out.status.code(), process::tail(&out.stderr));
+    }
+    Ok(inputs
+        .iter()
+        .map(|input| {
+            let stem = input.file_stem()?.to_string_lossy().into_owned();
+            let ext = crate::formats::by_id(to).map(|f| f.extensions[0]).unwrap_or(to);
+            let p = outdir.join(format!("{stem}.{ext}"));
+            std::fs::metadata(&p).ok().filter(|m| m.len() > 0).map(|_| p)
+        })
+        .collect())
 }
 
 fn find_output(dir: &Path, to: &str) -> Option<PathBuf> {
@@ -185,6 +262,15 @@ mod tests {
         assert_eq!(export_filter("docx", "pdf"), "pdf:writer_pdf_Export");
         assert_eq!(import_filter("pdf", "docx", Path::new("/x.pdf")).as_deref(), Some("writer_pdf_import"));
         assert_eq!(import_filter("docx", "pdf", Path::new("/x.docx")), None);
+    }
+
+    #[test]
+    fn batches_never_share_a_file_name() {
+        let inputs: Vec<PathBuf> =
+            ["/a/report.docx", "/b/report.docx", "/a/notes.docx", "/c/Report.docx"].iter().map(PathBuf::from).collect();
+        let chunks = unique_stem_chunks(&inputs, &[0, 1, 2, 3]);
+        assert_eq!(chunks, vec![vec![0, 2], vec![1], vec![3]]);
+        assert!(!batchable("csv") && batchable("docx"));
     }
 
     #[cfg(unix)]

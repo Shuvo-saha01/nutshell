@@ -69,6 +69,8 @@ pub static FORMATS: &[Format] = &[
     fmt!("gif", "GIF", "Graphics Interchange Format", Image, ["gif"], "image/gif"),
     fmt!("ico", "ICO", "Windows icon", Image, ["ico"], "image/vnd.microsoft.icon"),
     fmt!("svg", "SVG", "Scalable vector graphic", Image, ["svg"], "image/svg+xml"),
+    fmt!("heic", "HEIC", "iPhone / HEIF photo", Image, ["heic", "heif", "hif"], "image/heic"),
+    fmt!("avif", "AVIF", "AV1 image", Image, ["avif"], "image/avif"),
     // Spreadsheets & data
     fmt!("xlsx", "XLSX", "Microsoft Excel workbook", Spreadsheet, ["xlsx"], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
     fmt!("xls", "XLS", "Excel 97–2003 workbook", Spreadsheet, ["xls"], "application/vnd.ms-excel"),

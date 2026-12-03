@@ -206,6 +206,13 @@ fn wire(app: &Rc<App>, w: &SettingsWindow) {
     p.on_check_for_updates(|| later(|app| check_updates(app, true)));
     p.on_install_update(|| later(install_update));
     p.on_restart_app(|| later(restart));
+    p.on_copy_diagnostics(|| later(copy_diagnostics));
+    p.on_toggle_thunar(|| later(toggle_thunar));
+    p.on_open_log_folder(|| {
+        let dir = nutshell_core::diagnostics::log_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        nutshell_platform::desktop::open(&dir);
+    });
     p.on_open_url(|url| {
         nutshell_platform::desktop::open_url(&url);
     });
@@ -468,6 +475,12 @@ pub fn refresh_dependencies(app: &Rc<App>) {
                     .map(|h| if cfg!(target_os = "linux") { format!("sudo apt install {h}") } else { h })
                     .unwrap_or_default()));
                 p.set_fm_installed_where(s(integration.installed.unwrap_or("")));
+                #[cfg(target_os = "linux")]
+                {
+                    use nutshell_platform::linux::thunar;
+                    p.set_thunar_installed(thunar::installed());
+                    p.set_thunar_added(thunar::has_action());
+                }
                 p.set_fm_active(integration.active);
                 p.set_fm_running(integration.running);
                 p.set_fm_can_restart(cfg!(target_os = "linux") && integration.running);
@@ -518,7 +531,10 @@ fn history_row(e: &nutshell_core::history::Entry, now: chrono::DateTime<chrono::
         .map(|t| t.with_timezone(&chrono::Local))
         .ok();
     let output: Option<PathBuf> = e.folder.clone().or_else(|| e.outputs.first().cloned()).filter(|p| p.exists());
-    let route = format!("{} → {}", e.from_format.to_uppercase(), e.to_format.to_uppercase());
+    let route = match nutshell_core::conversion::registry::Op::from_id(&e.to_format) {
+        Some(op) => format!("{} · {}", e.from_format.to_uppercase(), op.label()),
+        None => format!("{} → {}", e.from_format.to_uppercase(), e.to_format.to_uppercase()),
+    };
     HistoryRow {
         id: e.id as i32,
         when: s(when.map(|t| relative_time(t, now)).unwrap_or_default()),
@@ -646,6 +662,52 @@ fn palette_run(app: &Rc<App>, action: &str, arg: &str) {
 
 // ---------------------------------------------------------------------------
 // about & updates
+
+/// Add or remove our action in Thunar's right-click menu.
+fn toggle_thunar(app: &Rc<App>) {
+    #[cfg(target_os = "linux")]
+    {
+        use nutshell_core::conversion::registry::ROUTES;
+        use nutshell_core::formats::FORMATS;
+        use nutshell_platform::linux::thunar;
+        let res = if thunar::has_action() {
+            thunar::remove_action()
+        } else {
+            let exts: Vec<&str> =
+                FORMATS.iter().filter(|f| ROUTES.iter().any(|r| r.from == f.id)).flat_map(|f| f.extensions.iter().copied()).collect();
+            thunar::add_action(&exts)
+        };
+        if let Err(e) = res {
+            log::warn!("Thunar action: {e}");
+        }
+        with_win(app, |w| w.global::<Prefs>().set_thunar_added(thunar::has_action()));
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = app;
+}
+
+/// Build the diagnostic report off the UI thread (it asks each tool for its
+/// version), then hand it to the About page, which copies it.
+fn copy_diagnostics(app: &Rc<App>) {
+    with_win(app, |w| w.global::<Prefs>().set_diagnostics_status(s("Collecting…")));
+    app.rt.spawn_blocking(|| {
+        let st = selection::integration_status();
+        let fm = if st.file_manager.is_empty() {
+            "none".to_string()
+        } else {
+            format!("{} (integration {}, {})", st.file_manager, st.installed.unwrap_or("not installed"), if st.active { "active" } else { "not active" })
+        };
+        let report = nutshell_core::diagnostics::report(&[("File manager".into(), fm)]);
+        on_ui(move |app| {
+            with_win(app, |w| {
+                let p = w.global::<Prefs>();
+                p.set_diagnostics(s(report));
+                p.set_diagnostics_serial(p.get_diagnostics_serial() + 1);
+                p.set_diagnostics_status(s("Copied. Paste it into your bug report; it may include file names."));
+            });
+        });
+    });
+}
 
 fn method_label(m: InstallMethod) -> &'static str {
     match m {

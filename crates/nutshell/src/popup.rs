@@ -16,7 +16,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use nutshell_core::conversion::{
-    self, engines, registry::RouteOption, ConvertOptions, Ctx, FileInfo, ItemResult, Progress, Request, TargetInfo,
+    self, engines,
+    registry::{self, Op, RouteOption},
+    ConvertOptions, Ctx, FileInfo, ItemResult, Progress, Request, TargetInfo,
 };
 use nutshell_core::formats::{self, Category};
 use nutshell_core::history::{NewEntry, Status};
@@ -37,6 +39,9 @@ const FRESH_SELECTION_SECS: f64 = 3600.0;
 
 /// Direct format cards around the file; the rest go to "More formats".
 const RING_CARDS: usize = 3;
+
+/// Id of the size petal's card (never a target id).
+const SIZE_CARD: &str = "size";
 
 /// Logical size of the file icon in the middle of the ring.
 const ICON_SIZE: f32 = 44.0;
@@ -94,6 +99,7 @@ pub fn wire(app: &Rc<App>) {
     cs.on_search_edited(|text| on_ui_now(move |app| rebuild_rows(app, &text, true)));
     cs.on_next_index(|cur, dir| crate::app::with_app(|app| next_index(&app.session.borrow(), cur, dir)).unwrap_or(-1));
     cs.on_choose(|id| on_ui_now(move |app| choose(app, &id)));
+    cs.on_choose_size(|id| on_ui_now(move |app| choose_size(app, &id)));
     cs.on_convert(|| on_ui_now(convert));
     cs.on_cancel(|| {
         on_ui_now(|app| {
@@ -267,7 +273,9 @@ pub fn open_files_at(app: &Rc<App>, paths: Vec<PathBuf>, anchor: Option<Rect>, t
         out.sort();
         out
     };
-    let targets = common_targets(&formats_in);
+    let mut targets = common_targets(&formats_in);
+    // Merging needs two PDFs; offer it only when there are.
+    targets.retain(|t| t.min_inputs <= good.len());
     let from = (formats_in.len() == 1).then(|| formats_in[0].clone());
 
     let serial = {
@@ -373,7 +381,7 @@ pub fn open_files_at(app: &Rc<App>, paths: Vec<PathBuf>, anchor: Option<Rect>, t
 /// Ring order: the format last used for this source (if remembered), then
 /// recently used formats, then the registry's popular list for the source,
 /// then registry order. Only available targets.
-fn ring_order<'a>(targets: &'a [TargetInfo], from: Option<&str>, settings: &Settings) -> Vec<&'a TargetInfo> {
+fn ring_order<'a>(targets: &'a [TargetInfo], from: Option<&str>, files: usize, settings: &Settings) -> Vec<&'a TargetInfo> {
     let mut order: Vec<&TargetInfo> = vec![];
     let mut push = |id: &str| {
         if let Some(t) = targets.iter().find(|t| t.id == id && t.available) {
@@ -382,6 +390,10 @@ fn ring_order<'a>(targets: &'a [TargetInfo], from: Option<&str>, settings: &Sett
             }
         }
     };
+    // Several PDFs selected: merging them is the likely intent.
+    if files > 1 {
+        push(Op::Merge.id());
+    }
     if settings.remember_last_format {
         if let Some(last) = from.and_then(|f| settings.last_format.get(f)) {
             push(last);
@@ -403,19 +415,34 @@ fn ring_order<'a>(targets: &'a [TargetInfo], from: Option<&str>, settings: &Sett
 fn show_menu(app: &Rc<App>) {
     let cs = app.popup.global::<ConvertState>();
     let settings = app.settings.borrow().clone();
-    let cards: Vec<Chip> = {
+    let (cards, petal): (Vec<Chip>, Option<SizePetal>) = {
         let mut ses = app.session.borrow_mut();
-        let order = ring_order(&ses.targets, ses.from.as_deref(), &settings);
-        let cards: Vec<&'static str> = order.iter().take(RING_CARDS).map(|t| t.id).collect();
-        let chips = cards
+        let petal = size_petal(&ses.targets, &ses.files, ses.from.as_deref());
+        let covered: &[&str] = petal.as_ref().map(|p| p.covers).unwrap_or(&[]);
+        let order = ring_order(&ses.targets, ses.from.as_deref(), ses.files.len(), &settings);
+        let take = if petal.is_some() { RING_CARDS - 1 } else { RING_CARDS };
+        let cards: Vec<&'static str> = order.iter().map(|t| t.id).filter(|id| !covered.contains(id)).take(take).collect();
+        let mut chips: Vec<Chip> = cards
             .iter()
             .filter_map(|id| ses.targets.iter().find(|t| t.id == *id))
-            .map(|t| Chip { id: s(t.id), label: s(t.label), note: s(t.note.unwrap_or("")) })
+            .map(|t| Chip { id: s(t.id), label: s(t.label), note: s(t.note.unwrap_or("")), expands: false })
             .collect();
+        if let Some(p) = &petal {
+            chips.push(Chip { id: s(SIZE_CARD), label: s(p.label), note: s(p.note), expands: true });
+        }
         ses.cards = cards;
         ses.selected = None;
-        chips
+        (chips, petal)
     };
+    match petal {
+        Some(p) => {
+            cs.set_size_title(s(p.title));
+            cs.set_size_rows(ModelRc::new(VecModel::from(p.rows)));
+        }
+        None => cs.set_size_rows(ModelRc::default()),
+    }
+    cs.set_size_open(false);
+    cs.set_size_active(0);
     let more = {
         let ses = app.session.borrow();
         ses.targets.iter().filter(|t| !ses.cards.contains(&t.id)).count()
@@ -431,6 +458,107 @@ fn show_menu(app: &Rc<App>) {
     refresh_selection(app);
     cs.set_phase(s("menu"));
     app.popup.invoke_focus_main();
+}
+
+/// The size petal: one segment of the ring for making files smaller, which
+/// opens a short list of ready-made sizes.
+struct SizePetal {
+    label: &'static str,
+    note: &'static str,
+    title: &'static str,
+    rows: Vec<Chip>,
+    /// Targets the petal stands for, kept off the other cards.
+    covers: &'static [&'static str],
+}
+
+fn size_row(id: String, label: impl Into<SharedString>, note: impl Into<SharedString>) -> Chip {
+    Chip { id: s(id), label: label.into(), note: note.into(), expands: false }
+}
+
+fn size_petal(targets: &[TargetInfo], files: &[FileInfo], from: Option<&str>) -> Option<SizePetal> {
+    let avail = |id: &str| targets.iter().any(|t| t.id == id && t.available);
+    if from == Some("pdf") {
+        if !avail("compress") {
+            return None;
+        }
+        let rows = vec![
+            size_row("compress|level=light".into(), "Light", "Pictures at 300 dpi, for printing"),
+            size_row("compress|level=balanced".into(), "Balanced", "150 dpi, for reading on screen"),
+            size_row("compress|level=strong".into(), "Strong", "96 dpi, the smallest file"),
+        ];
+        return Some(SizePetal { label: "Compress", note: "", title: "MAKE THE PDF SMALLER", rows, covers: &["compress"] });
+    }
+    if from.is_some_and(formats::is_video) {
+        if !avail("compress") {
+            return None;
+        }
+        let rows = vec![
+            size_row("compress|size=1080".into(), "1080p", "Full HD"),
+            size_row("compress|size=720".into(), "720p", "HD, good for sharing"),
+            size_row("compress|size=480".into(), "480p", "The smallest file"),
+            size_row("compress|size=original".into(), "Same size", "Smaller file, same resolution"),
+        ];
+        return Some(SizePetal { label: "Resize", note: "", title: "VIDEO SIZE", rows, covers: &["compress"] });
+    }
+    if !avail("resize") {
+        return None;
+    }
+    // For one image, show what each size comes to and hide sizes it's already under.
+    let dims = (files.len() == 1).then(|| engines::image::dimensions(&files[0].path)).flatten();
+    let mut rows = vec![];
+    for scale in ["75%", "50%", "25%", "1920", "1280"] {
+        let label = if scale.ends_with('%') { scale.to_string() } else { format!("{scale} px") };
+        match dims {
+            Some((w, h)) => match engines::image::scaled_size(w, h, scale) {
+                Ok(Some((nw, nh))) => rows.push(size_row(format!("resize|scale={scale}"), label, format!("{nw} × {nh}"))),
+                _ => continue,
+            },
+            None if scale.ends_with('%') => rows.push(size_row(format!("resize|scale={scale}"), label, "of the width and height")),
+            None => rows.push(size_row(format!("resize|scale={scale}"), label, "longest side, at most")),
+        }
+    }
+    if avail("compress") {
+        rows.push(size_row("compress|level=balanced".into(), "Smaller file", "Same size, lower quality"));
+    }
+    Some(SizePetal { label: "Resize", note: "", title: "IMAGE SIZE", rows, covers: &["resize", "compress"] })
+}
+
+/// A size from the size petal's list: set its option and go.
+fn choose_size(app: &Rc<App>, id: &str) {
+    if app.session.borrow().job.is_some() {
+        return;
+    }
+    let (target, setting) = id.split_once('|').unwrap_or((id, ""));
+    if !app.session.borrow().targets.iter().any(|t| t.id == target && t.available) {
+        return;
+    }
+    let cs = app.popup.global::<ConvertState>();
+    cs.set_level(s("balanced"));
+    match setting.split_once('=') {
+        Some(("scale", v)) => cs.set_scale(s(v)),
+        Some(("level", v)) => cs.set_level(s(v)),
+        Some(("size", v)) => cs.set_video_size(s(v)),
+        _ => {}
+    }
+    cs.set_size_open(false);
+    app.session.borrow_mut().selected = Some(target.to_string());
+    refresh_selection(app);
+    let overwrite = app.settings.borrow().collision == conversion::output::Collision::Overwrite;
+    if overwrite && !cs.get_conflict().is_empty() {
+        // show the panel so the replacement warning is seen
+        cs.set_phase(s("ready"));
+        app.popup.invoke_focus_main();
+    } else {
+        convert(app);
+    }
+}
+
+/// "Compress PDF", "Resize 3 files"
+fn what(ses: &Session) -> String {
+    match (ses.files.len(), ses.from.as_deref()) {
+        (1, Some(f)) => formats::by_id(f).map(|x| x.label).unwrap_or(f).to_string(),
+        (n, _) => plural(n, "file", "files"),
+    }
 }
 
 /// The file manager's icon for the file type, at its display size.
@@ -579,8 +707,15 @@ fn rebuild_rows(app: &Rc<App>, query: &str, from_search: bool) {
         scored.sort_by(|a, b| b.1.available.cmp(&a.1.available).then(b.0.cmp(&a.0)).then(a.1.label.cmp(b.1.label)));
         rows.extend(scored.into_iter().map(|(_, t)| item(t, false)));
     } else {
+        let mut tools: Vec<&TargetInfo> = ses.targets.iter().filter(|t| t.op.is_some() && !ses.cards.contains(&t.id)).collect();
+        if !tools.is_empty() {
+            tools.sort_by_key(|t| !t.available);
+            rows.push(header("Tools"));
+            rows.extend(tools.into_iter().map(|t| item(t, false)));
+        }
         for cat in CATEGORY_ORDER {
-            let mut in_cat: Vec<&TargetInfo> = ses.targets.iter().filter(|t| t.category == cat && !ses.cards.contains(&t.id)).collect();
+            let mut in_cat: Vec<&TargetInfo> =
+                ses.targets.iter().filter(|t| t.op.is_none() && t.category == cat && !ses.cards.contains(&t.id)).collect();
             if in_cat.is_empty() {
                 continue;
             }
@@ -651,6 +786,10 @@ fn needs_options(app: &Rc<App>) -> bool {
         || cs.get_show_quality()
         || cs.get_show_layout()
         || cs.get_show_combine()
+        || cs.get_show_level()
+        || cs.get_show_scale()
+        || cs.get_show_video_size()
+        || cs.get_show_angle()
         || (overwrite && !cs.get_conflict().is_empty())
 }
 
@@ -662,6 +801,11 @@ fn refresh_selection(app: &Rc<App>) {
     let target = ses.selected.as_ref().and_then(|id| ses.targets.iter().find(|t| t.id == id)).cloned();
     cs.set_selected_id(s(target.as_ref().map(|t| t.id).unwrap_or("")));
     cs.set_selected_label(s(target.as_ref().map(|t| t.label).unwrap_or("")));
+    cs.set_selected_title(s(match &target {
+        Some(t) if t.op.is_some() => format!("{} {}", t.label, what(&ses)),
+        Some(t) => format!("Convert to {}", t.label),
+        None => String::new(),
+    }));
     let has = |o: RouteOption| target.as_ref().is_some_and(|t| t.options.contains(&o));
     let single = ses.files.len() == 1;
 
@@ -674,11 +818,17 @@ fn refresh_selection(app: &Rc<App>) {
         }
     }
     cs.set_show_pages(has(RouteOption::PageRange));
+    let extract = target.as_ref().is_some_and(|t| t.op == Some(Op::Extract));
     cs.set_page_placeholder(s(match ses.page_count {
+        _ if extract => "e.g. 2-5".to_string(),
         Some(1) => "1 page".to_string(),
         Some(n) if single => format!("All {n} pages"),
         _ => "All pages".to_string(),
     }));
+    cs.set_show_level(has(RouteOption::Level));
+    cs.set_show_scale(has(RouteOption::Scale));
+    cs.set_show_video_size(has(RouteOption::VideoSize));
+    cs.set_show_angle(has(RouteOption::Angle));
     cs.set_show_dpi(has(RouteOption::Resolution));
     cs.set_show_quality(has(RouteOption::Quality));
     cs.set_lossless_at_max(target.as_ref().is_some_and(|t| t.id == "webp"));
@@ -711,6 +861,10 @@ fn reset_options(app: &Rc<App>) {
     cs.set_combine(s("one"));
     cs.set_page_range(s(""));
     cs.set_sheet(s(""));
+    cs.set_level(s("balanced"));
+    cs.set_scale(s("50%"));
+    cs.set_video_size(s("720"));
+    cs.set_angle(s("90"));
 }
 
 fn page_range_valid(spec: &str) -> bool {
@@ -746,6 +900,10 @@ fn build_request(app: &Rc<App>) -> Option<Request> {
         orientation: has(RouteOption::PageLayout).then(|| cs.get_orientation().to_string()),
         image_fit: has(RouteOption::PageLayout).then(|| cs.get_fit().to_string()),
         sheet: Some(cs.get_sheet().to_string()).filter(|x| has(RouteOption::Sheet) && !x.is_empty()),
+        level: has(RouteOption::Level).then(|| cs.get_level().to_string()),
+        scale: has(RouteOption::Scale).then(|| cs.get_scale().to_string()),
+        video_size: has(RouteOption::VideoSize).then(|| cs.get_video_size().to_string()),
+        angle: has(RouteOption::Angle).then(|| cs.get_angle().parse().unwrap_or(90)),
     };
     Some(Request {
         inputs: ses.files.iter().map(|f| f.path.clone()).collect(),
@@ -765,14 +923,21 @@ fn update_footer(app: &Rc<App>) {
     let ses = app.session.borrow();
     let settings = app.settings.borrow();
 
-    let label = match (&req, ses.files.len()) {
-        (Some(r), 1) => format!("Convert to {}", formats::by_id(&r.to).map(|f| f.label).unwrap_or(&r.to)),
-        (Some(r), n) if r.combine => format!("Combine {n} into PDF"),
-        (Some(_), n) => format!("Convert {n} files"),
-        (None, _) => "Convert".into(),
+    let op = req.as_ref().and_then(|r| Op::from_id(&r.to));
+    let label = match (&req, op, ses.files.len()) {
+        (Some(_), Some(Op::Merge), n) => format!("Merge {n} PDFs"),
+        (Some(_), Some(Op::Extract), 1) => "Extract pages".into(),
+        (Some(_), Some(op), 1) => op.label().into(),
+        (Some(_), Some(op), n) => format!("{} {n} files", op.label()),
+        (Some(r), None, 1) => format!("Convert to {}", registry::target_label(&r.to)),
+        (Some(r), None, n) if r.combine => format!("Combine {n} into PDF"),
+        (Some(_), None, n) => format!("Convert {n} files"),
+        (None, ..) => "Convert".into(),
     };
     cs.set_convert_label(s(label));
-    cs.set_can_convert(req.is_some() && range_ok && !ses.files.is_empty());
+    // Extracting needs to know which pages.
+    let range_given = op != Some(Op::Extract) || !cs.get_page_range().trim().is_empty();
+    cs.set_can_convert(req.is_some() && range_ok && range_given && !ses.files.is_empty());
 
     let multi = ses.selected.as_ref().and_then(|id| ses.targets.iter().find(|t| t.id == id)).is_some_and(|t| t.multi_output);
     cs.set_output_hint(s(match &settings.output_dir {
@@ -814,11 +979,16 @@ fn convert(app: &Rc<App>) {
 
 fn run(app: &Rc<App>, req: Request) {
     let cs = app.popup.global::<ConvertState>();
-    let to_label = formats::by_id(&req.to).map(|f| f.label).unwrap_or(&req.to).to_string();
-    cs.set_running_title(s(if req.inputs.len() == 1 {
-        format!("Converting {} to {}", middle_truncate(&file_name(&req.inputs[0]), 40), to_label)
+    let to_label = registry::target_label(&req.to).to_string();
+    let subject = if req.inputs.len() == 1 {
+        middle_truncate(&file_name(&req.inputs[0]), 40)
     } else {
-        format!("Converting {} to {}", plural(req.inputs.len(), "file", "files"), to_label)
+        plural(req.inputs.len(), "file", "files")
+    };
+    cs.set_running_title(s(match Op::from_id(&req.to) {
+        Some(Op::Merge) => format!("Merging {}", plural(req.inputs.len(), "PDF", "PDFs")),
+        Some(op) => format!("{} {subject}", op.verb_ing()),
+        None => format!("Converting {subject} to {to_label}"),
     }));
     cs.set_stage(s("Starting…"));
     cs.set_progress(0.0);
@@ -920,7 +1090,8 @@ fn finish(app: &Rc<App>, serial: u64, req: Request, results: Vec<ItemResult>) {
     }
 
     let visible = app.popup.window().is_visible();
-    let to_label = formats::by_id(&req.to).map(|f| f.label).unwrap_or(&req.to).to_string();
+    let to_label = registry::target_label(&req.to).to_string();
+    let op = Op::from_id(&req.to);
     let cs = app.popup.global::<ConvertState>();
 
     if app.session.borrow().serial != serial {
@@ -945,10 +1116,13 @@ fn finish(app: &Rc<App>, serial: u64, req: Request, results: Vec<ItemResult>) {
     if ok.is_empty() {
         let f = failed[0];
         let err = f.error.as_ref().unwrap();
-        cs.set_error_title(s(if results.len() == 1 {
-            format!("Couldn't convert “{}”", middle_truncate(&file_name(&f.input), 40))
+        let verb = op.map(|o| o.label().to_lowercase()).unwrap_or_else(|| "convert".into());
+        cs.set_error_title(s(if err.code == "not_smaller" {
+            "Nothing to make smaller".to_string()
+        } else if results.len() == 1 {
+            format!("Couldn't {verb} “{}”", middle_truncate(&file_name(&f.input), 40))
         } else {
-            format!("Couldn't convert {}", plural(results.len(), "file", "files"))
+            format!("Couldn't {verb} {}", plural(results.len(), "file", "files"))
         }));
         cs.set_error_message(s(err.message.clone()));
         cs.set_error_action(s(if err.code == "missing_tool" { "Open Dependencies" } else { "" }));
@@ -961,18 +1135,45 @@ fn finish(app: &Rc<App>, serial: u64, req: Request, results: Vec<ItemResult>) {
     }
 
     let outputs: Vec<&PathBuf> = ok.iter().flat_map(|r| r.outputs.iter()).collect();
-    let (title, subtitle) = if results.len() == 1 {
+    // What compressing saved, over the files that worked.
+    let saved = (op == Some(Op::Compress)).then(|| {
+        let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+        let before: u64 = ok.iter().map(|r| size(&r.input)).sum();
+        let after: u64 = ok.iter().flat_map(|r| r.outputs.iter()).map(|p| size(p)).sum();
+        (before, after)
+    });
+    let percent = saved.filter(|(b, _)| *b > 0).map(|(b, a)| 100 - (a * 100 / b).min(100)).unwrap_or(0);
+    let done = |n: usize| -> String {
+        match op {
+            Some(Op::Compress) if n == 1 => format!("Compressed, {percent}% smaller"),
+            Some(Op::Compress) => format!("Compressed {}, {percent}% smaller", plural(n, "file", "files")),
+            Some(Op::Merge) => format!("Merged {}", plural(n, "PDF", "PDFs")),
+            Some(Op::Extract) => "Extracted the pages".into(),
+            Some(o) if n == 1 => o.past().into(),
+            Some(o) => format!("{} {}", o.past(), plural(n, "file", "files")),
+            None if n == 1 => format!("Converted to {to_label}"),
+            None => format!("Converted {} to {to_label}", plural(n, "file", "files")),
+        }
+    };
+    let (title, subtitle) = if req.to == Op::Merge.id() && failed.is_empty() {
+        let out = outputs.first().map(|p| file_name(p)).unwrap_or_default();
+        (done(req.inputs.len()), out)
+    } else if results.len() == 1 {
         let r = ok[0];
         match (&r.folder, r.outputs.len()) {
             (Some(folder), n) => (
-                format!("Converted to {to_label}"),
+                if op == Some(Op::Split) { format!("Split into {}", plural(n, "page", "pages")) } else { done(1) },
                 format!("{} in “{}”", plural(n, "file", "files"), file_name(folder)),
             ),
             (None, _) => {
                 let out = &r.outputs[0];
                 let size = std::fs::metadata(out).map(|m| format_bytes(m.len())).unwrap_or_default();
+                let size = match saved {
+                    Some((before, _)) => format!("{size} (was {})", format_bytes(before)),
+                    None => size,
+                };
                 (
-                    format!("Converted to {to_label}"),
+                    done(1),
                     format!("{} · {} · {}", middle_truncate(&file_name(out), 44), size, out.parent().map(tildify).unwrap_or_default()),
                 )
             }
@@ -981,14 +1182,24 @@ fn finish(app: &Rc<App>, serial: u64, req: Request, results: Vec<ItemResult>) {
         let out = outputs.first().map(|p| file_name(p)).unwrap_or_default();
         (format!("Combined {} into one PDF", plural(results.len(), "image", "images")), out)
     } else if failed.is_empty() {
-        (
-            format!("Converted {} to {to_label}", plural(results.len(), "file", "files")),
-            outputs.first().and_then(|p| p.parent()).map(|d| format!("Saved in {}", tildify(d))).unwrap_or_default(),
-        )
+        let place = outputs.first().and_then(|p| p.parent()).map(|d| format!("Saved in {}", tildify(d))).unwrap_or_default();
+        let place = match saved {
+            Some((b, a)) if b > a => format!("{} saved · {place}", format_bytes(b - a)),
+            _ => place,
+        };
+        (done(results.len()), place)
     } else {
+        let verb = match op {
+            Some(Op::Extract) => "Extracted pages from",
+            Some(o) => o.past(),
+            None => "Converted",
+        };
         (
-            format!("Converted {} of {}", ok.len(), plural(results.len(), "file", "files")),
-            format!("{} couldn't be converted", plural(failed.len(), "file", "files")),
+            format!("{verb} {} of {}", ok.len(), plural(results.len(), "file", "files")),
+            match op {
+                Some(_) => format!("{} didn't work", plural(failed.len(), "file", "files")),
+                None => format!("{} couldn't be converted", plural(failed.len(), "file", "files")),
+            },
         )
     };
     cs.set_all_ok(failed.is_empty());
@@ -1209,6 +1420,8 @@ fn release(app: &Rc<App>) {
     cs.set_rows(ModelRc::default());
     cs.set_results(ModelRc::default());
     cs.set_sheets(ModelRc::default());
+    cs.set_size_rows(ModelRc::default());
+    cs.set_size_open(false);
     let mut ses = app.session.borrow_mut();
     ses.serial += 1; // late async results for this session are dropped
     ses.files.clear();
@@ -1297,23 +1510,23 @@ mod tests {
         targets.iter_mut().for_each(|t| t.available = true);
         let mut st = Settings::default();
         // nothing remembered: the registry's popular list for PNG
-        let order = ids(ring_order(&targets, Some("png"), &st));
+        let order = ids(ring_order(&targets, Some("png"), 1, &st));
         assert_eq!(&order[..3], &["jpg", "webp", "pdf"]);
         assert_eq!(order.len(), targets.len(), "every target appears once");
         // last format for PNG first, then recently used ones
         st.last_format.insert("png".into(), "bmp".into());
         st.recent_formats = vec!["gif".into(), "bmp".into(), "mp3".into()];
-        assert_eq!(&ids(ring_order(&targets, Some("png"), &st))[..3], &["bmp", "gif", "jpg"]);
+        assert_eq!(&ids(ring_order(&targets, Some("png"), 1, &st))[..3], &["bmp", "gif", "jpg"]);
         // "remember last format" off: recents still lead, but not the per-type choice
         st.remember_last_format = false;
-        assert_eq!(&ids(ring_order(&targets, Some("png"), &st))[..2], &["gif", "bmp"]);
+        assert_eq!(&ids(ring_order(&targets, Some("png"), 1, &st))[..2], &["gif", "bmp"]);
     }
 
     #[test]
     fn ring_order_skips_unavailable_targets() {
         let mut targets = conversion::targets("png");
         targets.iter_mut().for_each(|t| t.available = t.id != "jpg");
-        let order = ids(ring_order(&targets, Some("png"), &Settings::default()));
+        let order = ids(ring_order(&targets, Some("png"), 1, &Settings::default()));
         assert!(!order.contains(&"jpg"));
         assert_eq!(order[0], "webp");
     }

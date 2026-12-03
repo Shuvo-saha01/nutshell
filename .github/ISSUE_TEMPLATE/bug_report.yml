@@ -1,0 +1,26 @@
+name: Bug report
+description: Something didn't convert, or Nutshell misbehaved
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what Nutshell did instead.
+    validations:
+      required: true
+  - type: input
+    id: conversion
+    attributes:
+      label: Conversion or tool
+      placeholder: e.g. HEIC → JPG, Compress PDF, Merge PDF
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostic info
+      description: |
+        Settings → About → Diagnostic Info → Copy, then paste here. It lists versions,
+        installed tools and recent log lines. Check it first: it can include file names.
+      render: text
+    validations:
+      required: true
