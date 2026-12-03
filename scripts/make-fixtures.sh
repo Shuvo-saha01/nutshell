@@ -43,6 +43,9 @@ convert sample.png -quality 85 sample.webp
 convert sample.png BMP3:sample.bmp
 convert sample.png -compress lzw sample.tiff
 convert sample.png -resize 64x64 sample.ico
+convert sample.png -quality 60 sample.avif
+# HEIC: few systems can encode it; wrap an x265 frame from FFmpeg
+"$ROOT/scripts/make-heic.py" sample.png sample.heic
 
 # Media (FFmpeg test sources, 2 seconds)
 FF="ffmpeg -hide_banner -loglevel error -y"

@@ -35,6 +35,8 @@ export struct Chip {
     label: string,
     // Known limitation of this conversion, shown before converting.
     note: string,
+    // The size petal: opens a list of sizes instead of converting.
+    expands: bool,
 }
 
 export struct ResultItem {
@@ -71,6 +73,12 @@ export global ConvertState {
     in property <length> anchor-width: 64px;
     in property <length> anchor-height: 64px;
 
+    // --- the size petal's list (resize / smaller file) ---
+    in property <[Chip]> size-rows;
+    in property <string> size-title;
+    in-out property <bool> size-open;
+    in-out property <int> size-active: 0;
+
     // --- empty state ---
     in property <string> suggestion;
     in property <string> empty-detail;
@@ -82,6 +90,8 @@ export global ConvertState {
     in-out property <int> active-index: -1;
     in property <string> selected-id;
     in property <string> selected-label;
+    // Title of the options panel: "Convert to PNG", "Compress PDF"…
+    in property <string> selected-title;
     in property <string> no-targets;
 
     // --- options (two-way; Rust reads them when converting) ---
@@ -103,6 +113,14 @@ export global ConvertState {
     in-out property <string> fit: "fit";
     in property <bool> show-combine;
     in-out property <string> combine: "one";
+    in property <bool> show-level;
+    in-out property <string> level: "balanced";
+    in property <bool> show-scale;
+    in-out property <string> scale: "50%";
+    in property <bool> show-video-size;
+    in-out property <string> video-size: "720";
+    in property <bool> show-angle;
+    in-out property <string> angle: "90";
     in property <string> note;
 
     // --- convert ---
@@ -130,6 +148,7 @@ export global ConvertState {
     callback search-edited(string);
     pure callback next-index(int, int) -> int;
     callback choose(string);
+    callback choose-size(string);
     callback convert();
     callback cancel();
     callback open-output();
@@ -280,6 +299,42 @@ component Options inherits VerticalLayout {
             value <=> ConvertState.fit;
         }
     }
+    if ConvertState.show-scale: OptionRow {
+        label: "Size";
+        Segmented {
+            small: true;
+            values: ["75%", "50%", "25%", "1920", "1280"];
+            labels: ["75%", "50%", "25%", "1920 px", "1280 px"];
+            value <=> ConvertState.scale;
+        }
+    }
+    if ConvertState.show-video-size: OptionRow {
+        label: "Size";
+        Segmented {
+            small: true;
+            values: ["original", "1080", "720", "480"];
+            labels: ["Same", "1080p", "720p", "480p"];
+            value <=> ConvertState.video-size;
+        }
+    }
+    if ConvertState.show-level: OptionRow {
+        label: "Strength";
+        Segmented {
+            small: true;
+            values: ["light", "balanced", "strong"];
+            labels: ["Light", "Balanced", "Strong"];
+            value <=> ConvertState.level;
+        }
+    }
+    if ConvertState.show-angle: OptionRow {
+        label: "Turn";
+        Segmented {
+            small: true;
+            values: ["90", "180", "270"];
+            labels: ["90° right", "180°", "90° left"];
+            value <=> ConvertState.angle;
+        }
+    }
     if ConvertState.show-combine: OptionRow {
         label: "Output";
         Segmented {
@@ -344,7 +399,7 @@ component OptionsView inherits VerticalLayout {
     spacing: 12px;
     VerticalLayout {
         spacing: 2px;
-        TitleRow { text: "Convert to " + ConvertState.selected-label; }
+        TitleRow { text: ConvertState.selected-title; }
         Subtle { text: ConvertState.files-title; }
     }
     if ConvertState.warning != "": Text {

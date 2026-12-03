@@ -4,6 +4,43 @@ All notable changes to Nutshell are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.3.0] - 2026-12-03
+
+### Added
+- **HEIC and AVIF photos.** iPhone photos (HEIC) and AVIF images convert to
+  JPG, PNG, WebP, TIFF, BMP, GIF and PDF; any image can be saved as AVIF.
+  Opening HEIC/AVIF needs libheif's tools (`libheif-examples`, plus the
+  codec plugins on Ubuntu 24.04+/Debian 13) or ImageMagick.
+- **Make files smaller.** _Compress_ for JPG, WebP and PNG (built in), PDF
+  (Ghostscript: Light, Balanced or Strong) and video (FFmpeg: strength and an
+  optional smaller size such as 1080p or 720p). If the result wouldn't be
+  smaller, Nutshell says so and keeps nothing.
+- **Resize images** by percentage or to a maximum width (1920 or 1280 px).
+- **PDF tools**, built in: _Merge_ several PDFs into one (in the order of
+  their names), _Split_ a PDF into one file per page, _Extract_ chosen pages
+  into a new PDF and _Rotate_ all or some pages.
+- **A size petal in the ring.** The right segment offers Compress or Resize
+  for the file; clicking it opens a short list (Light/Balanced/Strong,
+  1080p/720p/480p, 75 %/50 %/25 %…) and choosing one starts at once.
+  The other tools are under _Formats & tools_.
+- **Diagnostic info.** Nutshell keeps a small log file (in its cache folder,
+  at most a few MB), and Settings → About → _Diagnostic Info_ copies a report
+  with versions, installed tools and recent log lines for bug reports, or
+  opens the log folder. "Report a Problem" opens a bug report form.
+- **Right-click menus in Dolphin and Nemo** (installed by the .deb), and an
+  opt-in _Convert with Nutshell…_ action for Thunar in Settings →
+  Integrations.
+
+### Changed
+- **A new logo:** a nut opening around a document, with conversion arrows.
+  It is the app icon everywhere (menus, taskbar, tray, installer, About)
+  and the brand logo in the README.
+- **Faster batches.** Built-in conversions run in parallel (one per CPU
+  core, up to 4), and documents for LibreOffice are converted in a single
+  LibreOffice run instead of one run per file.
+- History shows tools as "PDF · Compress" instead of "PDF → PDF".
+- The .deb recommends Ghostscript and libheif's tools and codec plugins.
+
 ## [2.2.0] - 2026-12-03
 
 ### Changed

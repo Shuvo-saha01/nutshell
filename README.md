@@ -1,10 +1,17 @@
 <p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png">
+    <img src="docs/assets/logo.png" alt="Nutshell logo" width="220">
+  </picture>
+</p>
+
+<p align="center">
   <img src="docs/assets/banner.svg" alt="Nutshell: convert files with a keyboard shortcut. Select a file, press Super+Shift+C, and a small ring of formats opens around it." width="100%">
 </p>
 
 <p align="center">
   <a href="https://github.com/raunaksahahere/nutshell/actions/workflows/ci.yml"><img src="https://github.com/raunaksahahere/nutshell/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
-  <a href="https://github.com/raunaksahahere/nutshell/releases/latest"><img src="https://img.shields.io/github/v/release/raunaksahahere/nutshell?color=a9231b&label=release" alt="Latest release"></a>
+  <a href="https://github.com/raunaksahahere/nutshell/releases/latest"><img src="https://img.shields.io/github/v/release/raunaksahahere/nutshell?color=6b3a1e&label=release" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/Rust-1.95%2B-b7410e?logo=rust&logoColor=white" alt="Rust 1.95 or newer">
   <img src="https://img.shields.io/badge/UI-Slint%201.19-2379f4" alt="Slint 1.19">
   <img src="https://img.shields.io/badge/installers-Linux%20%7C%20Windows%20%7C%20macOS-475569" alt="Installers for Linux, Windows and macOS">
@@ -36,7 +43,7 @@ and FFmpeg. Nothing is uploaded.
 
 * A native Rust application with a [Slint](https://slint.dev) UI: no web view,
   no background service, about 40 MB of memory when idle.
-* Status: **v2.2.0**. Linux (GNOME first, other desktops supported) and
+* Status: **v2.3.0**. Linux (GNOME first, other desktops supported) and
   Windows are complete; macOS is new and has no global shortcut yet. See
   [limitations](#limitations).
 
@@ -66,7 +73,8 @@ flowchart LR
 |:-:|---|---|
 | ⌨️ | **One shortcut for everything** | Converts the files selected in GNOME Files or Windows File Explorer. Also _Convert with Nutshell…_ in the context menu and _Open With → Nutshell_. |
 | 🎯 | **A small menu around the file** | Up to three formats around the file, the one you chose last for that type first; every other format under _More formats_, searchable by typing. Arrow keys, <kbd>1</kbd>–<kbd>3</kbd>, <kbd>Enter</kbd> and <kbd>Esc</kbd> work throughout. |
-| 🔁 | **216 conversion routes** | Between 35 formats, in batches; several images can become one PDF ([table](#supported-conversions)). |
+| 🔁 | **239 conversion routes** | Between 37 formats including iPhone HEIC photos and AVIF, in batches; several images can become one PDF ([table](#supported-conversions)). |
+| 🗜️ | **Smaller files and PDF tools** | Compress images, PDFs and videos, resize images, and merge, split, extract or rotate PDF pages. The ring's right segment opens a list of sizes; one click starts. |
 | 🎛️ | **Options where they matter** | Page range and resolution for PDF and slides → images, JPG/WebP quality, page size and layout for images → PDF, worksheet for spreadsheet → CSV. |
 | 🧭 | **Honest about quality** | Known limitations ("PDF → DOCX may not keep complex layouts") are shown under the focused format before you convert. |
 | 🔍 | **Content-based detection** | A mislabelled file is converted as what it really is; a damaged one fails with a clear message instead of garbage. |
@@ -84,8 +92,8 @@ flowchart LR
 | macOS 11+ (Apple silicon and Intel) | `Nutshell-<version>-macos-universal.dmg` | open it and drag **Nutshell** to **Applications** |
 
 Download them from the [latest release](https://github.com/raunaksahahere/nutshell/releases/latest).
-`apt` also installs LibreOffice, FFmpeg and the GNOME Files integration as
-recommended packages (`--no-install-recommends` for a minimal install).
+`apt` also installs LibreOffice, FFmpeg, Ghostscript, libheif's tools and the
+GNOME Files integration as recommended packages (`--no-install-recommends` for a minimal install).
 Open **Nutshell** once from the applications menu, then select files in Files
 and press <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd>.
 
@@ -110,14 +118,16 @@ Nutshell does it itself with no external program.
 | **TXT** (document) | PDF, DOCX, DOC, ODT, RTF, HTML, EPUB | LibreOffice |
 | **HTML** (document) | PDF, DOCX, DOC, ODT, RTF, TXT, EPUB | LibreOffice |
 | **Markdown** (document) | HTML · PDF, DOCX, ODT | built-in (HTML); LibreOffice (PDF, DOCX, ODT) |
-| **PNG** (image) | JPG, WebP, BMP, TIFF, GIF, ICO, PDF | built-in |
-| **JPG** (image) | PNG, WebP, BMP, TIFF, GIF, ICO, PDF | built-in |
-| **WebP** (image) | PNG, JPG, BMP, TIFF, GIF, ICO, PDF | built-in |
-| **BMP** (image) | PNG, JPG, WebP, TIFF, GIF, ICO, PDF | built-in |
-| **TIFF** (image) | PNG, JPG, WebP, BMP, GIF, ICO, PDF | built-in |
-| **GIF** (image) | PNG, JPG, WebP, BMP, TIFF, ICO, PDF · MP4, WebM | built-in (PNG, JPG, WebP, BMP, TIFF, ICO, PDF); FFmpeg (MP4, WebM) |
-| **ICO** (image) | PNG, JPG, WebP, BMP, TIFF, GIF, PDF | built-in |
-| **SVG** (image) | PNG, JPG, WebP, BMP, TIFF · PDF | built-in (PNG, JPG, WebP, BMP, TIFF); LibreOffice (PDF) |
+| **PNG** (image) | JPG, WebP, BMP, TIFF, GIF, ICO, PDF, AVIF | built-in |
+| **JPG** (image) | PNG, WebP, BMP, TIFF, GIF, ICO, PDF, AVIF | built-in |
+| **WebP** (image) | PNG, JPG, BMP, TIFF, GIF, ICO, PDF, AVIF | built-in |
+| **BMP** (image) | PNG, JPG, WebP, TIFF, GIF, ICO, PDF, AVIF | built-in |
+| **TIFF** (image) | PNG, JPG, WebP, BMP, GIF, ICO, PDF, AVIF | built-in |
+| **GIF** (image) | PNG, JPG, WebP, BMP, TIFF, ICO, PDF, AVIF · MP4, WebM | built-in (PNG, JPG, WebP, BMP, TIFF, ICO, PDF, AVIF); FFmpeg (MP4, WebM) |
+| **ICO** (image) | PNG, JPG, WebP, BMP, TIFF, GIF, PDF, AVIF | built-in |
+| **SVG** (image) | PNG, JPG, WebP, BMP, TIFF, AVIF · PDF | built-in (PNG, JPG, WebP, BMP, TIFF, AVIF); LibreOffice (PDF) |
+| **HEIC** (image) | JPG, PNG, WebP, AVIF, TIFF, BMP, GIF, PDF | HEIF/AVIF decoder |
+| **AVIF** (image) | JPG, PNG, WebP, TIFF, BMP, GIF, PDF | HEIF/AVIF decoder |
 | **XLSX** (spreadsheet) | XLS, ODS, PDF, HTML · CSV | LibreOffice (XLS, ODS, PDF, HTML); built-in (CSV) |
 | **XLS** (spreadsheet) | XLSX, ODS, PDF, HTML · CSV | LibreOffice (XLSX, ODS, PDF, HTML); built-in (CSV) |
 | **ODS** (spreadsheet) | XLSX, XLS, PDF, HTML · CSV | LibreOffice (XLSX, XLS, PDF, HTML); built-in (CSV) |
@@ -137,9 +147,22 @@ Nutshell does it itself with no external program.
 | **Opus** (audio) | MP3, WAV, FLAC, OGG, M4A | FFmpeg |
 | **M4A** (audio) | MP3, WAV, FLAC, OGG, Opus | FFmpeg |
 
+| Tool | For | Done by |
+|---|---|---|
+| **Compress** | JPG, WebP, PNG · PDF · MP4, WebM, MKV, MOV, AVI | built-in; Ghostscript; FFmpeg |
+| **Resize** | PNG, JPG, WebP, BMP, TIFF | built-in |
+| **Rotate** | PDF | built-in |
+| **Merge** | PDF | built-in |
+| **Split** | PDF | built-in |
+| **Extract** | PDF | built-in |
+
 Output only: EPUB.
 
-216 conversion routes in total.
+239 conversion routes and 18 tool routes in total.
+
+Tools keep the format: Compress and Resize write `name-compressed.pdf` or
+`name-resized.jpg`, Split writes one PDF per page into a folder, and Merge
+needs two or more PDFs.
 
 Every route is exercised by the integration tests in
 `crates/nutshell-core/tests/conversions.rs`, which validate the output with
@@ -159,7 +182,8 @@ independent tools.
    Windows) or where the compositor puts it (Wayland), with the file type's
    icon in the middle. It is created when needed and released when dismissed.
 4. **The conversion.** Images, SVG, CSV/XLSX and Markdown are converted by
-   Nutshell's own Rust code; everything else by LibreOffice, Poppler or FFmpeg
+   Nutshell's own Rust code, as are PDF merge, split, extract and rotate;
+   everything else by LibreOffice, Poppler, FFmpeg, Ghostscript or libheif
    as separate processes, with a private LibreOffice profile, a timeout, and
    cancellation that stops every helper process.
 
@@ -184,14 +208,23 @@ and file manager in detail.
   asks for your password.
 * **History** of recent conversions is a local SQLite file; it can be turned
   off or cleared in Settings.
+* **The log file** (`~/.cache/nutshell/nutshell.log` on Linux,
+  `%LOCALAPPDATA%\Nutshell\nutshell.log` on Windows) holds recent messages,
+  which can include file names; it is kept to a few MB and never sent
+  anywhere. _Diagnostic Info_ in Settings → About copies it, with your home
+  folder shown as `~`, only when you ask.
 
 Please report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
 ## Limitations
 
 * **Selection detection** works with GNOME Files and Windows File Explorer.
-  Other file managers (Dolphin, Nemo, Thunar…) get a file picker; use
-  _Open With → Nutshell_ for a one-step conversion.
+  In Dolphin and Nemo use _Convert with Nutshell…_ in the right-click menu
+  (for Thunar, add it in Settings → Integrations); the shortcut there opens a
+  file picker.
+* **HEIC** needs a decoder: libheif's `heif-dec` with its HEVC plugin
+  (`libheif-plugin-libde265`, in Ubuntu's universe), or ImageMagick built
+  with HEIC support. AVIF output is built in, though slow for large images.
 * **Menu placement on Wayland** is up to the compositor, and GNOME Files
   doesn't say where an icon is drawn, so the ring can't sit exactly on the
   file's icon there.

@@ -16,7 +16,10 @@ use nutshell_platform::single_instance::{self, Request};
 
 /// Process entry point (also handles --help/--version/--reset).
 pub fn main_entry() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,nutshell=info,nutshell_app=info,nutshell_core=info,nutshell_platform=info")).init();
+    // Also to a small file: Nutshell rarely has a terminal to log to.
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,nutshell=info,nutshell_app=info,nutshell_core=info,nutshell_platform=info"))
+        .target(env_logger::Target::Pipe(Box::new(nutshell_core::diagnostics::LogWriter::open())))
+        .init();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {

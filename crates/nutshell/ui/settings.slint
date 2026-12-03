@@ -101,6 +101,9 @@ export global Prefs {
     in property <bool> fm-running;
     in property <bool> fm-can-restart;
     in property <string> fm-message;
+    // Thunar (Xfce): opt-in action in the user's uca.xml
+    in property <bool> thunar-installed;
+    in property <bool> thunar-added;
 
     // home view
     in property <[PaletteItem]> palette;
@@ -123,6 +126,11 @@ export global Prefs {
     in property <string> update-button: "Check for Updates";
     in property <string> update-notes;
     in property <bool> restart-pending;
+    // Diagnostic report: set by Rust, copied by the About page when the
+    // serial changes.
+    in property <string> diagnostics;
+    in property <int> diagnostics-serial;
+    in property <string> diagnostics-status;
     in property <string> repository;
     in property <string> author-url;
 
@@ -134,6 +142,7 @@ export global Prefs {
     callback reset-shortcut();
     callback refresh-dependencies();
     callback install-integration();
+    callback toggle-thunar();
     callback restart-file-manager();
     callback history-open(string);
     callback history-reveal(string);
@@ -146,6 +155,8 @@ export global Prefs {
     callback check-for-updates();
     callback install-update();
     callback restart-app();
+    callback copy-diagnostics();
+    callback open-log-folder();
     callback open-url(string);
     callback convert-files();
     callback quit();
@@ -850,6 +861,20 @@ component IntegrationsPage inherits APage {
             }
         }
     }
+    if Prefs.thunar-installed: AGroup {
+        title: "Thunar";
+        ARow {
+            title: "Right-click menu";
+            description: Prefs.thunar-added
+                ? "“Convert with Nutshell…” is in Thunar's right-click menu. Restart Thunar if it doesn't appear yet."
+                : "Add “Convert with Nutshell…” to Thunar's right-click menu. Dolphin and Nemo have it already.";
+            last: true;
+            AButton {
+                text: Prefs.thunar-added ? "Remove" : "Add";
+                clicked => { Prefs.toggle-thunar(); }
+            }
+        }
+    }
 }
 
 component AboutPage inherits APage {
@@ -945,8 +970,39 @@ component AboutPage inherits APage {
             }
         }
     }
+    // Slint has no clipboard API of its own: copy through a hidden text field.
+    property <int> diag-serial: Prefs.diagnostics-serial;
+    changed diag-serial => {
+        diag.select-all();
+        diag.copy();
+        diag.clear-selection();
+    }
     AGroup {
         title: "Application";
+        ARow {
+            title: "Diagnostic Info";
+            description: Prefs.diagnostics-status != "" ? Prefs.diagnostics-status : "Versions, installed tools and recent log messages, to paste into a bug report.";
+            HorizontalLayout {
+                spacing: 8px;
+                AButton {
+                    text: "Copy";
+                    clicked => { Prefs.copy-diagnostics(); }
+                    // Outside any layout, so it takes no space.
+                    diag := TextInput {
+                        visible: false;
+                        read-only: true;
+                        single-line: false;
+                        width: 0px;
+                        height: 0px;
+                        text: Prefs.diagnostics;
+                    }
+                }
+                AButton {
+                    text: "Open Log Folder";
+                    clicked => { Prefs.open-log-folder(); }
+                }
+            }
+        }
         ARow {
             title: "Restart Nutshell";
             description: "Quit and start again, for example after installing an update.";
@@ -971,7 +1027,7 @@ component AboutPage inherits APage {
             title: "Report a Problem";
             description: "Open an issue on GitHub";
             icon: @image-url("icons/bug.svg");
-            clicked => { Prefs.open-url(Prefs.repository + "/issues"); }
+            clicked => { Prefs.open-url(Prefs.repository + "/issues/new?template=bug_report.yml"); }
         }
         LinkRow {
             title: "Author's Portfolio";
@@ -987,7 +1043,7 @@ component AboutPage inherits APage {
         padding-right: 14px;
         padding-top: 6px;
         Text {
-            text: "Made by raunaksahahere · Apache License 2.0. Conversions run locally using LibreOffice, Poppler, FFmpeg and built-in Rust engines.";
+            text: "Made by raunaksahahere · Apache License 2.0. Conversions run locally using LibreOffice, Poppler, FFmpeg, Ghostscript, libheif and built-in Rust engines.";
             color: AppTheme.text-3;
             font-size: AppTheme.font-sm;
             wrap: word-wrap;

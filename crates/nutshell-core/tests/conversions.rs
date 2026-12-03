@@ -151,7 +151,9 @@ fn marker_for(from: &str) -> Option<&'static str> {
 }
 
 /// Validate one output file independently of the code that produced it.
-fn validate(path: &Path, from: &str, to: &str) -> Result<(), String> {
+/// `whole`: the output should hold the whole document's text (not true of
+/// a single page split or extracted from it).
+fn validate_with(path: &Path, from: &str, to: &str, whole: bool) -> Result<(), String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("missing output: {e}"))?;
     if meta.len() == 0 {
         return Err("empty output".into());
@@ -168,6 +170,15 @@ fn validate(path: &Path, from: &str, to: &str) -> Result<(), String> {
     }
 
     match to {
+        // No AVIF decoder in the image crate: the container was checked
+        // above; ImageMagick decodes it where available.
+        "avif" => {
+            if let Some(ok) = magick_decodes(path) {
+                if !ok {
+                    return Err("AVIF does not decode".into());
+                }
+            }
+        }
         "png" | "jpg" | "webp" | "bmp" | "tiff" | "gif" | "ico" => {
             let img = image::open(path).map_err(|e| format!("image does not decode: {e}"))?;
             if img.width() == 0 || img.height() == 0 {
@@ -203,12 +214,25 @@ fn validate(path: &Path, from: &str, to: &str) -> Result<(), String> {
         _ => {}
     }
 
-    if let (Some(marker), Some(text)) = (marker_for(from), text_of(path, to)) {
+    if let (true, Some(marker), Some(text)) = (whole, marker_for(from), text_of(path, to)) {
         if !text.contains(marker) {
             return Err(format!("content marker “{marker}” lost in conversion"));
         }
     }
     Ok(())
+}
+
+/// Whether ImageMagick can decode an image (None: ImageMagick isn't installed).
+fn magick_decodes(p: &Path) -> Option<bool> {
+    let bin = ["magick", "convert"].into_iter().find(|b| tools::locate(b).is_some())?;
+    let out = tool_cmd(bin).arg(p).arg("info:").output().ok()?;
+    Some(out.status.success())
+}
+
+/// The HEIF decoder is installed but lacks the codec for this image (e.g.
+/// libheif without its HEVC plugin): an environment gap, not a bug.
+fn decoder_lacks_codec(message: &str) -> bool {
+    message.contains("can't read this kind of image")
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
@@ -222,38 +246,58 @@ async fn every_registered_route_produces_valid_output() {
 
     for route in registry::ROUTES.iter() {
         if let Some(t) = tools::missing_for(route.requires()) {
-            skipped.push(format!("{}→{} ({})", route.from, route.to, t.name()));
+            skipped.push(format!("{}→{} ({})", route.from, route.id, t.name()));
             continue;
         }
         if let Some(t) = validation_tool(route.to).filter(|&t| !tools::available(t)) {
-            skipped.push(format!("{}→{} (validating needs {})", route.from, route.to, t.name()));
+            skipped.push(format!("{}→{} (validating needs {})", route.from, route.id, t.name()));
             continue;
         }
         let input = fixture(route.from);
         assert!(input.exists(), "no fixture for {} — run scripts/make-fixtures.sh", route.from);
         let (sem, results) = (sem.clone(), results.clone());
-        let (from, to) = (route.from, route.to);
+        let (from, id, to, copies) = (route.from, route.id, route.to, route.min_inputs.max(1));
+        // Operations that need a page range get one; tiny fixtures may
+        // already be as small as they get, which compress reports instead
+        // of writing a bigger file.
+        let options = ConvertOptions { dpi: Some(60), page_range: (id == "extract").then(|| "2".into()), ..Default::default() };
+        let skipped_env = Arc::new(Mutex::new(Vec::<String>::new()));
+        let skipped_env2 = skipped_env.clone();
         handles.push(tokio::spawn(async move {
             let _permit = sem.acquire().await.unwrap();
             let before = sha(&input);
             let out = tempfile::tempdir().unwrap();
-            let res = run(vec![input.clone()], to, out.path(), ConvertOptions { dpi: Some(60), ..Default::default() }).await;
+            let inputs = (0..copies).map(|i| {
+                if i == 0 {
+                    return input.clone();
+                }
+                let copy = out.path().join(format!("copy{i}-{}", input.file_name().unwrap().to_string_lossy()));
+                std::fs::copy(&input, &copy).unwrap();
+                copy
+            });
+            let res = run(inputs.collect(), id, out.path(), options).await;
             let item = &res[0];
             let verdict = match &item.error {
+                Some(e) if e.code == "not_smaller" => Ok(0),
+                Some(e) if decoder_lacks_codec(&e.message) && !require_all => {
+                    skipped_env2.lock().unwrap().push(format!("{from}→{id} (HEIF decoder lacks the codec)"));
+                    Ok(0)
+                }
                 Some(e) => Err(format!("error: {}", e.message)),
                 None if item.outputs.is_empty() => Err("no outputs".into()),
                 None => item
                     .outputs
                     .iter()
-                    .try_for_each(|o| validate(o, from, to))
+                    .try_for_each(|o| validate_with(o, from, to, !matches!(id, "split" | "extract")))
                     .map(|_| item.outputs.len()),
             };
             let verdict = if sha(&input) != before { Err("SOURCE FILE MODIFIED".into()) } else { verdict };
-            results.lock().unwrap().insert(format!("{from:>5} → {to}"), verdict);
+            results.lock().unwrap().insert(format!("{from:>5} → {id}"), verdict);
+            skipped_env.lock().unwrap().clone()
         }));
     }
     for h in handles {
-        h.await.unwrap();
+        skipped.extend(h.await.unwrap());
     }
 
     let results = results.lock().unwrap();
@@ -541,4 +585,238 @@ async fn exif_orientation_is_applied() {
     let res = run(vec![p], "png", dir.path(), Default::default()).await;
     let img = image::open(&res[0].outputs[0]).unwrap();
     assert_eq!((img.width(), img.height()), (2, 4));
+}
+
+// ---------------------------------------------------------------------------
+// 2.3: operations, new formats, faster batches
+
+fn pdf_pages(p: &Path) -> u32 {
+    let t = String::from_utf8(tool_cmd("pdfinfo").arg(p).output().unwrap().stdout).unwrap();
+    t.lines().find_map(|l| l.strip_prefix("Pages:")).map(|v| v.trim().parse().unwrap()).unwrap_or(0)
+}
+
+/// A photo-like image: smooth gradients plus noise, so encoders can't
+/// shrink it to nothing.
+fn photo(w: u32, h: u32) -> image::RgbImage {
+    let mut seed = 0x2545F491u32;
+    image::RgbImage::from_fn(w, h, |x, y| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        let n = (seed % 24) as u8;
+        image::Rgb([((x * 255 / w) as u8).saturating_add(n), ((y * 255 / h) as u8).saturating_add(n), 120u8.saturating_add(n)])
+    })
+}
+
+#[tokio::test]
+async fn pdf_page_operations() {
+    if !have(&[Tool::Poppler]) {
+        return; // pdfinfo checks the results
+    }
+    let out = tempfile::tempdir().unwrap();
+    let src = fixture("pdf");
+    assert_eq!(pdf_pages(&src), 2);
+
+    // merge, in natural name order: "p2" before "p10"
+    let (a, b) = (out.path().join("p10.pdf"), out.path().join("p2.pdf"));
+    std::fs::copy(&src, &a).unwrap();
+    std::fs::copy(&src, &b).unwrap();
+    let res = run(vec![a, b], "merge", out.path(), Default::default()).await;
+    assert!(res[0].error.is_none(), "{:?}", res[0].error);
+    assert_eq!(res[0].outputs[0].file_name().unwrap(), "p2-merged.pdf");
+    assert_eq!(pdf_pages(&res[0].outputs[0]), 4);
+    assert!(pdf_text(&res[0].outputs[0]).unwrap().matches("Quarterly").count() >= 2);
+
+    // merging needs two files
+    let res = run(vec![src.clone()], "merge", out.path(), Default::default()).await;
+    assert_eq!(res[0].error.as_ref().unwrap().code, "invalid_input");
+
+    // split: one PDF per page, in a folder
+    let res = run(vec![src.clone()], "split", out.path(), Default::default()).await;
+    assert!(res[0].error.is_none(), "{:?}", res[0].error);
+    assert_eq!(res[0].outputs.len(), 2);
+    assert_eq!(res[0].folder.as_ref().unwrap().file_name().unwrap(), "sample pages");
+    assert_eq!(res[0].outputs[1].file_name().unwrap(), "sample-02.pdf");
+    assert!(res[0].outputs.iter().all(|p| pdf_pages(p) == 1));
+
+    // extract: chosen pages as one PDF; a range is required
+    let res = run(vec![src.clone()], "extract", out.path(), ConvertOptions { page_range: Some("2".into()), ..Default::default() }).await;
+    assert_eq!(res[0].outputs[0].file_name().unwrap(), "sample-extract.pdf");
+    assert_eq!(pdf_pages(&res[0].outputs[0]), 1);
+    let res = run(vec![src.clone()], "extract", out.path(), Default::default()).await;
+    assert_eq!(res[0].error.as_ref().unwrap().code, "invalid_input");
+
+    // rotate: page 2 only
+    let res = run(vec![src.clone()], "rotate", out.path(), ConvertOptions { angle: Some(90), page_range: Some("2".into()), ..Default::default() }).await;
+    let rotated = &res[0].outputs[0];
+    assert_eq!(rotated.file_name().unwrap(), "sample-rotated.pdf");
+    let rotation = |page: &str| -> String {
+        let t = String::from_utf8(tool_cmd("pdfinfo").args(["-f", page, "-l", page]).arg(rotated).output().unwrap().stdout).unwrap();
+        let line = t.lines().find(|l| l.starts_with("Page") && l.contains("rot:")).unwrap_or_default().to_string();
+        line.split_whitespace().last().unwrap_or_default().to_string()
+    };
+    assert_eq!(rotation("1"), "0");
+    assert_eq!(rotation("2"), "90");
+    assert!(pdf_text(rotated).unwrap().contains("Quarterly"));
+}
+
+#[tokio::test]
+async fn compress_and_resize_images() {
+    let dir = tempfile::tempdir().unwrap();
+    let jpg = dir.path().join("photo.jpg");
+    let mut f = std::fs::File::create(&jpg).unwrap();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut f, 97).encode_image(&photo(1600, 1200)).unwrap();
+    drop(f);
+    let png = dir.path().join("shot.png");
+    photo(800, 600).save(&png).unwrap();
+
+    for (input, level) in [(&jpg, "balanced"), (&png, "strong")] {
+        let res = run(vec![input.clone()], "compress", dir.path(), ConvertOptions { level: Some(level.into()), ..Default::default() }).await;
+        assert!(res[0].error.is_none(), "{input:?}: {:?}", res[0].error);
+        let out = &res[0].outputs[0];
+        assert!(out.file_stem().unwrap().to_string_lossy().ends_with("-compressed"));
+        assert!(std::fs::metadata(out).unwrap().len() < std::fs::metadata(input).unwrap().len());
+        let img = image::open(out).unwrap();
+        assert_eq!((img.width(), img.height()), image::image_dimensions(input).unwrap());
+    }
+
+    let res = run(vec![jpg.clone()], "resize", dir.path(), ConvertOptions { scale: Some("50%".into()), ..Default::default() }).await;
+    assert_eq!(image::image_dimensions(&res[0].outputs[0]).unwrap(), (800, 600));
+    assert_eq!(res[0].outputs[0].file_name().unwrap(), "photo-resized.jpg");
+    let res = run(vec![jpg.clone()], "resize", dir.path(), ConvertOptions { scale: Some("1000".into()), ..Default::default() }).await;
+    assert_eq!(image::image_dimensions(&res[0].outputs[0]).unwrap(), (1000, 750));
+    // never enlarges
+    let res = run(vec![png], "resize", dir.path(), ConvertOptions { scale: Some("1920".into()), ..Default::default() }).await;
+    assert_eq!(res[0].error.as_ref().unwrap().code, "not_smaller");
+
+    // the operation's name is what a conflict would be about
+    let req = Request {
+        inputs: vec![jpg.clone()],
+        to: "resize".into(),
+        options: Default::default(),
+        output_dir: None,
+        collision: Collision::Overwrite,
+        combine: false,
+    };
+    assert_eq!(conversion::conflicts(&req), vec![dir.path().join("photo-resized.jpg")]);
+}
+
+#[tokio::test]
+async fn compress_pdf_with_ghostscript() {
+    if !have(&[Tool::Ghostscript, Tool::Poppler]) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let big = dir.path().join("scan.png");
+    photo(2400, 3200).save(&big).unwrap();
+    let res = run(vec![big], "pdf", dir.path(), Default::default()).await;
+    let pdf = res[0].outputs[0].clone();
+    let res = run(vec![pdf.clone()], "compress", dir.path(), ConvertOptions { level: Some("strong".into()), ..Default::default() }).await;
+    assert!(res[0].error.is_none(), "{:?}", res[0].error);
+    let out = &res[0].outputs[0];
+    assert!(std::fs::metadata(out).unwrap().len() * 2 < std::fs::metadata(&pdf).unwrap().len());
+    assert_eq!(pdf_pages(out), 1);
+}
+
+#[tokio::test]
+async fn compress_video_to_smaller_size() {
+    if !have(&[Tool::Ffmpeg]) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("clip.mp4");
+    let st = tool_cmd("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30", "-f", "lavfi", "-i", "sine", "-t", "3"])
+        .args(["-c:v", "libx264", "-crf", "12", "-c:a", "aac", "-b:a", "256k"])
+        .arg(&src)
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let res = run(vec![src.clone()], "compress", dir.path(), ConvertOptions { video_size: Some("480".into()), ..Default::default() }).await;
+    assert!(res[0].error.is_none(), "{:?}", res[0].error);
+    let out = &res[0].outputs[0];
+    assert_eq!(out.file_name().unwrap(), "clip-compressed.mp4");
+    let probe = tool_cmd("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0"])
+        .arg(out)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&probe.stdout).trim(), "854,480");
+    let (_, v, a) = probe_streams(out).unwrap();
+    assert!(v && a);
+}
+
+#[tokio::test]
+async fn batches_convert_every_file_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    // built-in engine, several at once
+    let inputs: Vec<PathBuf> = (0..7)
+        .map(|i| {
+            let p = dir.path().join(format!("img{i}.png"));
+            std::fs::copy(fixture("png"), &p).unwrap();
+            p
+        })
+        .collect();
+    let out = dir.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+    let res = run(inputs.clone(), "webp", &out, Default::default()).await;
+    assert_eq!(res.len(), 7);
+    for (r, input) in res.iter().zip(&inputs) {
+        assert_eq!(&r.input, input);
+        assert!(r.error.is_none(), "{:?}", r.error);
+        assert_eq!(r.outputs[0].file_stem(), input.file_stem());
+    }
+
+    // LibreOffice: one run for files with distinct names, a second for the
+    // file whose name repeats, and a bad file reported on its own
+    if !have(&[Tool::LibreOffice, Tool::Poppler]) {
+        return;
+    }
+    let other = dir.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    let docs = vec![
+        dir.path().join("a.docx"),
+        dir.path().join("b.docx"),
+        other.join("a.docx"),
+        fixtures().join("corrupt/truncated.docx"),
+    ];
+    for d in &docs[..3] {
+        std::fs::copy(fixture("docx"), d).unwrap();
+    }
+    let out2 = dir.path().join("out2");
+    std::fs::create_dir(&out2).unwrap();
+    let res = run(docs.clone(), "pdf", &out2, Default::default()).await;
+    assert_eq!(res.len(), 4);
+    for r in &res[..3] {
+        assert!(r.error.is_none(), "{:?}", r.error);
+        assert!(pdf_text(&r.outputs[0]).unwrap().contains("Quarterly"));
+    }
+    assert!(res[3].error.is_some());
+    let mut names: Vec<String> = res[..3].iter().map(|r| r.outputs[0].file_name().unwrap().to_string_lossy().into_owned()).collect();
+    names.sort();
+    assert_eq!(names, ["a (1).pdf", "a.pdf", "b.pdf"]);
+}
+
+#[tokio::test]
+async fn avif_and_heic_sources() {
+    if !have(&[Tool::Heif]) {
+        return;
+    }
+    let out = tempfile::tempdir().unwrap();
+    for from in ["avif", "heic"] {
+        let res = run(vec![fixture(from)], "jpg", out.path(), Default::default()).await;
+        if let Some(e) = &res[0].error {
+            if decoder_lacks_codec(&e.message) && !require_all() {
+                eprintln!("skipping {from}: the HEIF decoder lacks its codec");
+                continue;
+            }
+            panic!("{from}: {}", e.message);
+        }
+        let img = image::open(&res[0].outputs[0]).unwrap();
+        assert_eq!((img.width(), img.height()), (320, 200), "{from}");
+        // the circle in the middle is orange, the left edge white
+        let mid = img.to_rgb8().get_pixel(160, 100).0;
+        assert!(mid[0] > 180 && mid[2] < 120, "{from}: {mid:?}");
+        assert!(img.to_rgb8().get_pixel(5, 100).0.iter().all(|&c| c > 200), "{from}");
+    }
 }

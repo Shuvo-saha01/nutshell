@@ -4,6 +4,7 @@
 
 pub mod branding;
 pub mod conversion;
+pub mod diagnostics;
 pub mod formats;
 pub mod history;
 pub mod settings;

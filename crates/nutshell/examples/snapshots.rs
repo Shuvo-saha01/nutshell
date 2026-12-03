@@ -122,6 +122,7 @@ fn main() {
                     .map(|l| Chip {
                         id: s(&l.to_lowercase()),
                         label: s(l),
+                        expands: matches!(*l, "Resize" | "Compress"),
                         note: s(match *l {
                             "DOCX" => "Complex layouts may not convert exactly; text and images are kept.",
                             "PNG" | "JPG" => "Each page becomes a separate image.",
@@ -170,6 +171,52 @@ fn main() {
         shot("ring-search", bg);
         cs.set_search(s(""));
         cs.set_picker_open(false);
+        // the size petal (right) and its list
+        cs.set_cards(cards(&["DOCX", "JPG", "Compress"]));
+        cs.set_size_title(s("MAKE THE PDF SMALLER"));
+        let size_rows = |rows: &[(&str, &str)]| {
+            ModelRc::new(VecModel::from(
+                rows.iter().map(|(l, n)| Chip { id: s(l), label: s(l), note: s(n), expands: false }).collect::<Vec<_>>(),
+            ))
+        };
+        cs.set_size_rows(size_rows(&[
+            ("Light", "Pictures at 300 dpi, for printing"),
+            ("Balanced", "150 dpi, for reading on screen"),
+            ("Strong", "96 dpi, the smallest file"),
+        ]));
+        cs.set_focus_slot(2);
+        shot("ring-size", bg);
+        cs.set_size_open(true);
+        cs.set_size_active(1);
+        shot("ring-size-open", bg);
+        cs.set_cards(cards(&["PNG", "WebP", "Resize"]));
+        cs.set_size_title(s("IMAGE SIZE"));
+        cs.set_size_rows(size_rows(&[
+            ("75%", "3024 × 2268"),
+            ("50%", "2016 × 1512"),
+            ("25%", "1008 × 756"),
+            ("1920 px", "1920 × 1440"),
+            ("1280 px", "1280 × 960"),
+            ("Smaller file", "Same size, lower quality"),
+        ]));
+        cs.set_size_active(0);
+        shot("ring-size-image", bg);
+        cs.set_size_open(false);
+        // tools in the dropdown
+        cs.set_rows(ModelRc::new(VecModel::from(vec![
+            FormatRow { header: true, label: s("TOOLS"), ..Default::default() },
+            FormatRow { id: s("extract"), label: s("Extract"), description: s("Chosen pages as a new PDF"), available: true, ..Default::default() },
+            FormatRow { id: s("split"), label: s("Split"), description: s("One PDF per page"), available: true, ..Default::default() },
+            FormatRow { id: s("rotate"), label: s("Rotate"), description: s("Turn pages"), available: true, ..Default::default() },
+            FormatRow { header: true, label: s("DOCUMENTS"), ..Default::default() },
+            FormatRow { id: s("txt"), label: s("TXT"), description: s("Plain Text"), available: true, category: s("document"), ..Default::default() },
+        ])));
+        cs.set_cards(cards(&["DOCX", "JPG", "Compress"]));
+        cs.set_focus_slot(3);
+        cs.set_picker_open(true);
+        cs.set_active_index(1);
+        shot("ring-tools", bg);
+        cs.set_picker_open(false);
         // fewer targets
         cs.set_cards(cards(&["PNG", "JPG"]));
         cs.set_more_count(0);
@@ -214,13 +261,43 @@ fn main() {
         cs.set_dpi(s("150"));
         cs.set_note(s("Each page becomes its own image."));
         cs.set_convert_label(s("Convert to PNG"));
+        cs.set_selected_title(s("Convert to PNG"));
         cs.set_can_convert(true);
         cs.set_phase(s("ready"));
         shot("popup-options", bg);
+        // operations' options
+        cs.set_show_pages(false);
+        cs.set_show_dpi(false);
+        cs.set_selected_title(s("Compress MP4"));
+        cs.set_show_video_size(true);
+        cs.set_show_level(true);
+        cs.set_note(s("The video is encoded again at a lower bit rate, and scaled down if you choose a smaller size."));
+        cs.set_convert_label(s("Compress"));
+        shot("popup-options-compress", bg);
+        cs.set_show_video_size(false);
+        cs.set_show_level(false);
+        cs.set_selected_title(s("Rotate PDF"));
+        cs.set_show_angle(true);
+        cs.set_show_pages(true);
+        cs.set_note(s(""));
+        cs.set_convert_label(s("Rotate"));
+        shot("popup-options-rotate", bg);
+        cs.set_show_angle(false);
+        cs.set_selected_title(s("Resize 4 files"));
+        cs.set_show_pages(false);
+        cs.set_show_scale(true);
+        cs.set_note(s("Images are only made smaller, never larger."));
+        cs.set_convert_label(s("Resize 4 files"));
+        shot("popup-options-resize", bg);
+        cs.set_show_scale(false);
+        cs.set_selected_title(s("Convert to PNG"));
+        cs.set_show_pages(true);
+        cs.set_show_dpi(true);
         cs.set_show_pages(false);
         cs.set_show_dpi(false);
         cs.set_note(s(""));
         cs.set_selected_label(s("PDF"));
+        cs.set_selected_title(s("Convert to PDF"));
         cs.set_show_layout(true);
         cs.set_show_combine(true);
         cs.set_convert_label(s("Combine 3 into PDF"));

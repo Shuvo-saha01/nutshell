@@ -22,7 +22,9 @@ which.workspace = true
 infer = "0.19"
 rusqlite = { version = "0.37", features = ["bundled"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "tiff", "gif", "ico", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "tiff", "gif", "ico", "webp", "avif"] }
+png = "0.18"
+color_quant = "1.1"
 webp = "0.3"
 resvg = "0.45"
 lopdf = "0.38"

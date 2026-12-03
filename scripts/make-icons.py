@@ -1,39 +1,55 @@
 #!/usr/bin/env python3
-"""Regenerate every app icon from assets/icon-source.png.
+"""Regenerate every app icon and the brand logo from assets/logo-source.png.
 
     python3 scripts/make-icons.py
 
-The source artwork is a rounded tile on an opaque black canvas. The black
-area connected to the canvas edges is the background: it becomes transparent,
-with the tile's anti-aliased edge turned into partial alpha. Proportions are
-kept (the tile is not cropped or re-padded).
+The source artwork is the full brand logo: the nut emblem above the
+"NUTSHELL" wordmark, on a flat light-grey canvas. The grey area connected to
+the canvas edges is the background: it becomes transparent, and pixels at
+its border, which were blended over that grey, get partial alpha with their
+colour un-blended. Pixels lighter than the grey there are sharpening halo
+and are dropped, so no white fringe shows on dark backgrounds.
+
+App icons use the emblem alone (the wordmark is unreadable at icon sizes),
+centred on a square canvas with a small margin.
 
 Outputs (all committed, so a build needs only the repository):
-  assets/icon-1024.png                  master, RGBA
+  assets/icon-1024.png                  master emblem, RGBA
   assets/icons/<n>x<n>.png, icon.png    Linux hicolor sizes (build-deb.sh)
   assets/icons/Square*Logo.png, StoreLogo.png
   assets/icons/icon.ico                 Windows exe + installer
   assets/icons/icon.icns                macOS
   crates/nutshell/ui/logo.png           window, tray and in-app logo (Slint)
+  docs/assets/logo.png, logo-dark.png   full logo with wordmark (README),
+                                        light and dark pages
+  docs/assets/banner.svg                its embedded emblem is replaced
 
 Needs Pillow (python3-pil). Not used at build time.
 """
+import base64
+import io
+import re
 from collections import deque
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageFilter
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC = ROOT / "assets/icon-source.png"
+SRC = ROOT / "assets/logo-source.png"
 ICONS = ROOT / "assets/icons"
 
-BG_MAX = 10  # a pixel this dark (max channel) next to the background is background
+BG_TOLERANCE = 8  # max channel difference from the canvas grey still counted as background
+EDGE_BAND = 3  # pixels this close to the background get un-blended
+MARGIN = 0.04  # emblem margin on the square icon canvas, as a fraction of its size
+WORDMARK_ON_DARK = (243, 214, 186)  # the emblem's cream, for logo-dark.png
 
 
 def knock_out_background(img: Image.Image) -> Image.Image:
     rgb = img.convert("RGB")
     w, h = rgb.size
     px = rgb.load()
+    bg_colour = px[0, 0]
+
     bg = bytearray(w * h)  # 1 = background
     q = deque()
     for x in range(w):
@@ -45,7 +61,7 @@ def knock_out_background(img: Image.Image) -> Image.Image:
     while q:
         x, y = q.popleft()
         i = y * w + x
-        if bg[i] or max(px[x, y]) > BG_MAX:
+        if bg[i] or max(abs(a - b) for a, b in zip(px[x, y], bg_colour)) > BG_TOLERANCE:
             continue
         bg[i] = 1
         if x > 0:
@@ -57,50 +73,69 @@ def knock_out_background(img: Image.Image) -> Image.Image:
         if y < h - 1:
             q.append((x, y + 1))
 
+    mask = Image.frombytes("L", (w, h), bytes(v * 255 for v in bg))
+    near = mask.filter(ImageFilter.MaxFilter(2 * EDGE_BAND + 1)).load()
+
     out = Image.new("RGBA", (w, h))
     op = out.load()
     for y in range(h):
         for x in range(w):
-            i = y * w + x
-            r, g, b = px[x, y]
-            if bg[i]:
+            c = px[x, y]
+            if bg[y * w + x]:
                 op[x, y] = (0, 0, 0, 0)
-                continue
-            # Edge pixels were blended over black: recover coverage from the
-            # nearest interior colour and un-premultiply.
-            edge = (x > 0 and bg[i - 1]) or (x < w - 1 and bg[i + 1]) or (y > 0 and bg[i - w]) or (y < h - 1 and bg[i + w])
-            if edge:
-                ref = interior_colour(px, bg, x, y, w, h)
-                a = min(1.0, max(r, g, b) / max(1, max(ref)))
-                if a <= 0:
+            elif near[x, y]:
+                # c = a * colour + (1 - a) * bg: the darkening sets a lower
+                # bound on a; brighter-than-background pixels are halo.
+                a = max(max(0, b - v) / b for v, b in zip(c, bg_colour))
+                if a <= 0.03:
                     op[x, y] = (0, 0, 0, 0)
                 else:
-                    op[x, y] = (min(255, round(r / a)), min(255, round(g / a)), min(255, round(b / a)), round(a * 255))
+                    col = tuple(max(0, min(255, round((v - b) / a + b))) for v, b in zip(c, bg_colour))
+                    op[x, y] = col + (round(a * 255),)
             else:
-                op[x, y] = (r, g, b, 255)
+                op[x, y] = c + (255,)
     return out
 
 
-def interior_colour(px, bg, x, y, w, h):
-    # Step away from the background a few pixels to find solid tile colour.
-    best = px[x, y]
-    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)):
-        nx, ny = x + 3 * dx, y + 3 * dy
-        if 0 <= nx < w and 0 <= ny < h and not bg[ny * w + nx]:
-            c = px[nx, ny]
-            if max(c) > max(best):
-                best = c
-    return best
+def emblem_bottom(logo: Image.Image) -> int:
+    """First empty row below the emblem (the gap above the wordmark)."""
+    alpha = logo.getchannel("A")
+    w, h = logo.size
+    rows = [alpha.crop((0, y, w, y + 1)).getbbox() is not None for y in range(h)]
+    top = rows.index(True)
+    return rows.index(False, top) if False in rows[top:] else h
 
 
-def resized(master: Image.Image, n: int) -> Image.Image:
+def emblem(logo: Image.Image) -> Image.Image:
+    """The first block of rows with content: everything above the wordmark."""
+    part = logo.crop((0, 0, logo.width, emblem_bottom(logo)))
+    return part.crop(part.getbbox())
+
+
+def squared(img: Image.Image) -> Image.Image:
+    w, h = img.size
+    side = max(w, h)
+    side += 2 * round(side * MARGIN)
+    out = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    out.paste(img, ((side - w) // 2, (side - h) // 2), img)
+    return out
+
+
+def resized(master: Image.Image, n: int, m: int | None = None) -> Image.Image:
     # Resample in premultiplied space so transparent edges don't darken.
-    return master.convert("RGBa").resize((n, n), Image.LANCZOS).convert("RGBA")
+    return master.convert("RGBa").resize((n, m or n), Image.LANCZOS).convert("RGBA")
+
+
+def png_bytes(img: Image.Image) -> bytes:
+    buf = io.BytesIO()
+    img.save(buf, "PNG", optimize=True)
+    return buf.getvalue()
 
 
 def main():
-    master = knock_out_background(Image.open(SRC))
-    m1024 = resized(master, 1024)
+    logo = knock_out_background(Image.open(SRC))
+    logo = logo.crop(logo.getbbox())
+    m1024 = resized(squared(emblem(logo)), 1024)
     m1024.save(ROOT / "assets/icon-1024.png", optimize=True)
 
     sizes = {
@@ -118,6 +153,28 @@ def main():
     resized(m1024, 256).save(ICONS / "icon.ico", sizes=[(n, n) for n in ico_sizes])
     m1024.save(ICONS / "icon.icns")
     resized(m1024, 128).save(ROOT / "crates/nutshell/ui/logo.png", optimize=True)
+
+    # Full logo for the README, 640 px wide, and a variant for dark pages
+    # whose dark-brown wordmark is drawn in the emblem's cream instead.
+    w, h = logo.size
+    full = resized(logo, 640, round(640 * h / w))
+    full.save(ROOT / "docs/assets/logo.png", optimize=True)
+    dark = full.copy()
+    words_top = round(emblem_bottom(logo) * full.height / h)
+    px = dark.load()
+    for y in range(words_top, dark.height):
+        for x in range(dark.width):
+            r, g, b, a = px[x, y]
+            if a and r + g + b < 360:
+                px[x, y] = (WORDMARK_ON_DARK + (a,))
+    dark.save(ROOT / "docs/assets/logo-dark.png", optimize=True)
+
+    # The banner embeds the emblem as a data URI.
+    banner = ROOT / "docs/assets/banner.svg"
+    data = base64.b64encode(png_bytes(resized(m1024, 168))).decode()
+    svg, n = re.subn(r'xlink:href="data:image/png;base64,[^"]*"', f'xlink:href="data:image/png;base64,{data}"', banner.read_text(), count=1)
+    if n:
+        banner.write_text(svg)
     print("icons written")
 
 
