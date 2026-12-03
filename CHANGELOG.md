@@ -32,6 +32,9 @@ All notable changes to Nutshell are documented here. The format follows
   Integrations.
 
 ### Changed
+- **A new logo:** a nut opening around a document, with conversion arrows.
+  It is the app icon everywhere (menus, taskbar, tray, installer, About)
+  and the brand logo in the README.
 - **Faster batches.** Built-in conversions run in parallel (one per CPU
   core, up to 4), and documents for LibreOffice are converted in a single
   LibreOffice run instead of one run per file.

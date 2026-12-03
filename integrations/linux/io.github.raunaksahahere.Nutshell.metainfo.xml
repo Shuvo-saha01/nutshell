@@ -38,7 +38,7 @@
   <releases>
     <release version="2.3.0" date="2026-12-03">
       <description>
-        <p>HEIC and AVIF photos; compress images, PDFs and videos; resize images; merge, split, extract and rotate PDF pages; faster batches; diagnostic info for bug reports; right-click menus in Dolphin, Nemo and Thunar.</p>
+        <p>HEIC and AVIF photos; compress images, PDFs and videos; resize images; merge, split, extract and rotate PDF pages; faster batches; diagnostic info for bug reports; right-click menus in Dolphin, Nemo and Thunar; and a new logo.</p>
       </description>
     </release>
     <release version="2.2.0" date="2026-12-03">

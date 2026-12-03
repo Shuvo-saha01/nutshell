@@ -91,7 +91,7 @@ install -Dm644 integrations/linux/dolphin/nutshell-convert.desktop "$STAGE/usr/s
 install -Dm644 integrations/linux/nemo/nutshell-convert.nemo_action "$STAGE/usr/share/nemo/actions/nutshell-convert.nemo_action"
 
 ICONS="$STAGE/usr/share/icons/hicolor"
-# Generated from assets/icon-source.png by scripts/make-icons.py. The artwork
+# Generated from assets/logo-source.png by scripts/make-icons.py. The artwork
 # is raster, so there is no scalable/ entry.
 install -Dm644 assets/icons/16x16.png        "$ICONS/16x16/apps/$APP_ID.png"
 install -Dm644 assets/icons/24x24.png        "$ICONS/24x24/apps/$APP_ID.png"

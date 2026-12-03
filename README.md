@@ -1,10 +1,17 @@
 <p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png">
+    <img src="docs/assets/logo.png" alt="Nutshell logo" width="220">
+  </picture>
+</p>
+
+<p align="center">
   <img src="docs/assets/banner.svg" alt="Nutshell: convert files with a keyboard shortcut. Select a file, press Super+Shift+C, and a small ring of formats opens around it." width="100%">
 </p>
 
 <p align="center">
   <a href="https://github.com/raunaksahahere/nutshell/actions/workflows/ci.yml"><img src="https://github.com/raunaksahahere/nutshell/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
-  <a href="https://github.com/raunaksahahere/nutshell/releases/latest"><img src="https://img.shields.io/github/v/release/raunaksahahere/nutshell?color=a9231b&label=release" alt="Latest release"></a>
+  <a href="https://github.com/raunaksahahere/nutshell/releases/latest"><img src="https://img.shields.io/github/v/release/raunaksahahere/nutshell?color=6b3a1e&label=release" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/Rust-1.95%2B-b7410e?logo=rust&logoColor=white" alt="Rust 1.95 or newer">
   <img src="https://img.shields.io/badge/UI-Slint%201.19-2379f4" alt="Slint 1.19">
   <img src="https://img.shields.io/badge/installers-Linux%20%7C%20Windows%20%7C%20macOS-475569" alt="Installers for Linux, Windows and macOS">
