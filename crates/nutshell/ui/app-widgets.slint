@@ -75,6 +75,7 @@ export component AButton inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         enabled: root.enabled;
         key-pressed(event) => {
             if (event.text == " " || event.text == "\n") {
@@ -166,6 +167,7 @@ export component ASwitch inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-on-click: false;
         key-pressed(event) => {
             if (event.text == " " || event.text == "\n") {
                 root.toggle();
@@ -315,6 +317,7 @@ export component ASlider inherits Rectangle {
         moved => { if (self.pressed) { root.set-from(self.mouse-x); } }
     }
     fs := FocusScope {
+        focus-on-click: false;
         key-pressed(event) => {
             if (event.text == Key.RightArrow || event.text == Key.UpArrow) {
                 root.value = min(root.maximum, root.value + 1);

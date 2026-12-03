@@ -524,7 +524,7 @@ component ShortcutPage inherits APage {
                     animate background { duration: AppTheme.normal; }
                     accessible-role: button;
                     accessible-label: "Shortcut: " + Prefs.shortcut + ". Activate to record a new one.";
-                    accessible-action-default => { if (!Prefs.recording) { Prefs.start-recording(); rec-keys.focus(); } }
+                    accessible-action-default => { if (!Prefs.recording) { Prefs.start-recording(); } }
                     if !Prefs.recording: HorizontalLayout {
                         alignment: center;
                         VerticalLayout {
@@ -546,13 +546,21 @@ component ShortcutPage inherits APage {
                         clicked => {
                             if (!Prefs.recording) {
                                 Prefs.start-recording();
-                                rec-keys.focus();
                             }
                         }
                     }
                     rec-keys := FocusScope {
                         enabled: Prefs.recording;
+                        // Recording starts in Rust after the click returns;
+                        // focus once this scope is enabled.
+                        property <bool> active: Prefs.recording;
+                        changed active => {
+                            if (self.active) { self.focus(); }
+                        }
                         key-pressed(e) => {
+                            // Focus stays here after recording ends, and a
+                            // disabled scope still receives keys.
+                            if (!Prefs.recording) { return reject; }
                             if (e.text == Key.Escape && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !e.modifiers.shift) {
                                 Prefs.cancel-recording();
                                 return accept;
@@ -580,7 +588,6 @@ component ShortcutPage inherits APage {
                                 Prefs.cancel-recording();
                             } else {
                                 Prefs.start-recording();
-                                rec-keys.focus();
                             }
                         }
                     }
@@ -1262,6 +1269,7 @@ export component SettingsWindow inherits Window {
         }
     }
     function go(t: string) {
+        if (Prefs.recording) { Prefs.cancel-recording(); }
         root.clear-query();
         root.tab = t;
         root.scroll-top();

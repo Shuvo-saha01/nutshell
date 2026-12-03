@@ -43,7 +43,7 @@ and FFmpeg. Nothing is uploaded.
 
 * A native Rust application with a [Slint](https://slint.dev) UI: no web view,
   no background service, about 40 MB of memory when idle.
-* Status: **v2.3.0**. Linux (GNOME first, other desktops supported) and
+* Status: **v2.3.1**. Linux (GNOME first, other desktops supported) and
   Windows are complete; macOS is new and has no global shortcut yet. See
   [limitations](#limitations).
 
@@ -74,7 +74,7 @@ flowchart LR
 | ⌨️ | **One shortcut for everything** | Converts the files selected in GNOME Files or Windows File Explorer. Also _Convert with Nutshell…_ in the context menu and _Open With → Nutshell_. |
 | 🎯 | **A small menu around the file** | Up to three formats around the file, the one you chose last for that type first; every other format under _More formats_, searchable by typing. Arrow keys, <kbd>1</kbd>–<kbd>3</kbd>, <kbd>Enter</kbd> and <kbd>Esc</kbd> work throughout. |
 | 🔁 | **239 conversion routes** | Between 37 formats including iPhone HEIC photos and AVIF, in batches; several images can become one PDF ([table](#supported-conversions)). |
-| 🗜️ | **Smaller files and PDF tools** | Compress images, PDFs and videos, resize images, and merge, split, extract or rotate PDF pages. The ring's right segment opens a list of sizes; one click starts. |
+| 🗜️ | **Smaller files and PDF tools** | Compress images, PDFs and videos, resize images, and merge, split, extract or rotate PDF pages. The ring's right segment opens a list of sizes; one click starts. Or type the largest file size you want. |
 | 🎛️ | **Options where they matter** | Page range and resolution for PDF and slides → images, JPG/WebP quality, page size and layout for images → PDF, worksheet for spreadsheet → CSV. |
 | 🧭 | **Honest about quality** | Known limitations ("PDF → DOCX may not keep complex layouts") are shown under the focused format before you convert. |
 | 🔍 | **Content-based detection** | A mislabelled file is converted as what it really is; a damaged one fails with a clear message instead of garbage. |
@@ -162,7 +162,8 @@ Output only: EPUB.
 
 Tools keep the format: Compress and Resize write `name-compressed.pdf` or
 `name-resized.jpg`, Split writes one PDF per page into a folder, and Merge
-needs two or more PDFs.
+needs two or more PDFs. Compress takes a strength or a _Max size_: the result
+is at most that big, or nothing is written.
 
 Every route is exercised by the integration tests in
 `crates/nutshell-core/tests/conversions.rs`, which validate the output with

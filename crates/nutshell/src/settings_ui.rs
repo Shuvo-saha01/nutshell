@@ -12,6 +12,7 @@ use nutshell_core::settings::{Settings, Theme as ThemePref};
 use nutshell_core::updater::{self, InstallMethod, UpdateInfo};
 use nutshell_platform::selection;
 use nutshell_platform::shortcut::Backend;
+use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::app::{on_ui, with_app, App};
@@ -103,6 +104,14 @@ fn later(f: impl FnOnce(&Rc<App>) + 'static) {
 
 fn wire(app: &Rc<App>, w: &SettingsWindow) {
     w.global::<Theme>().set_dark(crate::app::resolved_dark(app));
+    // For the shortcut recorder. Not on macOS, where Slint's `meta` is Control.
+    w.window().on_winit_window_event(|_, event| {
+        if let WindowEvent::ModifiersChanged(m) = event {
+            let held = !cfg!(target_os = "macos") && m.state().super_key();
+            with_app(|app| crate::shortcut::set_super_held(app, held));
+        }
+        EventResult::Propagate
+    });
     let p = w.global::<Prefs>();
     p.on_save(|| later(save));
     p.on_choose_output_folder(|| later(choose_output_folder));

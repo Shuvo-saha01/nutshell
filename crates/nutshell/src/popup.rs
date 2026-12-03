@@ -485,6 +485,7 @@ fn size_petal(targets: &[TargetInfo], files: &[FileInfo], from: Option<&str>) ->
             size_row("compress|level=light".into(), "Light", "Pictures at 300 dpi, for printing"),
             size_row("compress|level=balanced".into(), "Balanced", "150 dpi, for reading on screen"),
             size_row("compress|level=strong".into(), "Strong", "96 dpi, the smallest file"),
+            target_row(),
         ];
         return Some(SizePetal { label: "Compress", note: "", title: "MAKE THE PDF SMALLER", rows, covers: &["compress"] });
     }
@@ -497,6 +498,7 @@ fn size_petal(targets: &[TargetInfo], files: &[FileInfo], from: Option<&str>) ->
             size_row("compress|size=720".into(), "720p", "HD, good for sharing"),
             size_row("compress|size=480".into(), "480p", "The smallest file"),
             size_row("compress|size=original".into(), "Same size", "Smaller file, same resolution"),
+            target_row(),
         ];
         return Some(SizePetal { label: "Resize", note: "", title: "VIDEO SIZE", rows, covers: &["compress"] });
     }
@@ -519,11 +521,18 @@ fn size_petal(targets: &[TargetInfo], files: &[FileInfo], from: Option<&str>) ->
     }
     if avail("compress") {
         rows.push(size_row("compress|level=balanced".into(), "Smaller file", "Same size, lower quality"));
+        rows.push(target_row());
     }
     Some(SizePetal { label: "Resize", note: "", title: "IMAGE SIZE", rows, covers: &["resize", "compress"] })
 }
 
-/// A size from the size petal's list: set its option and go.
+/// The size list's way into typing a file size.
+fn target_row() -> Chip {
+    size_row("compress|target".into(), "Target size…", "Type the largest file size")
+}
+
+/// A size from the size petal's list: set its option and go. "Target size…"
+/// opens the options instead, to type the size.
 fn choose_size(app: &Rc<App>, id: &str) {
     if app.session.borrow().job.is_some() {
         return;
@@ -534,6 +543,7 @@ fn choose_size(app: &Rc<App>, id: &str) {
     }
     let cs = app.popup.global::<ConvertState>();
     cs.set_level(s("balanced"));
+    cs.set_target_size(s(""));
     match setting.split_once('=') {
         Some(("scale", v)) => cs.set_scale(s(v)),
         Some(("level", v)) => cs.set_level(s(v)),
@@ -544,8 +554,8 @@ fn choose_size(app: &Rc<App>, id: &str) {
     app.session.borrow_mut().selected = Some(target.to_string());
     refresh_selection(app);
     let overwrite = app.settings.borrow().collision == conversion::output::Collision::Overwrite;
-    if overwrite && !cs.get_conflict().is_empty() {
-        // show the panel so the replacement warning is seen
+    if setting == "target" || (overwrite && !cs.get_conflict().is_empty()) {
+        // type the size, or show the panel so the replacement warning is seen
         cs.set_phase(s("ready"));
         app.popup.invoke_focus_main();
     } else {
@@ -828,6 +838,7 @@ fn refresh_selection(app: &Rc<App>) {
     cs.set_show_level(has(RouteOption::Level));
     cs.set_show_scale(has(RouteOption::Scale));
     cs.set_show_video_size(has(RouteOption::VideoSize));
+    cs.set_show_target(has(RouteOption::TargetSize));
     cs.set_show_angle(has(RouteOption::Angle));
     cs.set_show_dpi(has(RouteOption::Resolution));
     cs.set_show_quality(has(RouteOption::Quality));
@@ -864,6 +875,8 @@ fn reset_options(app: &Rc<App>) {
     cs.set_level(s("balanced"));
     cs.set_scale(s("50%"));
     cs.set_video_size(s("720"));
+    cs.set_target_size(s(""));
+    cs.set_target_unit(s("MB"));
     cs.set_angle(s("90"));
 }
 
@@ -885,6 +898,22 @@ fn page_range_valid(spec: &str) -> bool {
     })
 }
 
+/// The "Max size" field in bytes: `Ok(None)` when empty, `Err` when it isn't
+/// a positive number. Units are decimal (1 MB = 1,000,000 bytes).
+fn parse_target(text: &str, unit: &str) -> Result<Option<u64>, ()> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let n: f64 = text.replace(',', ".").parse().map_err(|_| ())?;
+    let bytes = n * if unit == "KB" { 1e3 } else { 1e6 };
+    if bytes.is_finite() && bytes >= 1.0 {
+        Ok(Some(bytes as u64))
+    } else {
+        Err(())
+    }
+}
+
 fn build_request(app: &Rc<App>) -> Option<Request> {
     let cs = app.popup.global::<ConvertState>();
     let ses = app.session.borrow();
@@ -903,6 +932,7 @@ fn build_request(app: &Rc<App>) -> Option<Request> {
         level: has(RouteOption::Level).then(|| cs.get_level().to_string()),
         scale: has(RouteOption::Scale).then(|| cs.get_scale().to_string()),
         video_size: has(RouteOption::VideoSize).then(|| cs.get_video_size().to_string()),
+        target_size: parse_target(&cs.get_target_size(), &cs.get_target_unit()).ok().flatten().filter(|_| has(RouteOption::TargetSize)),
         angle: has(RouteOption::Angle).then(|| cs.get_angle().parse().unwrap_or(90)),
     };
     Some(Request {
@@ -919,6 +949,8 @@ fn update_footer(app: &Rc<App>) {
     let cs = app.popup.global::<ConvertState>();
     let range_ok = !cs.get_show_pages() || page_range_valid(&cs.get_page_range());
     cs.set_page_range_invalid(!range_ok);
+    let target_ok = !cs.get_show_target() || parse_target(&cs.get_target_size(), &cs.get_target_unit()).is_ok();
+    cs.set_target_invalid(!target_ok);
     let req = build_request(app);
     let ses = app.session.borrow();
     let settings = app.settings.borrow();
@@ -937,7 +969,7 @@ fn update_footer(app: &Rc<App>) {
     cs.set_convert_label(s(label));
     // Extracting needs to know which pages.
     let range_given = op != Some(Op::Extract) || !cs.get_page_range().trim().is_empty();
-    cs.set_can_convert(req.is_some() && range_ok && range_given && !ses.files.is_empty());
+    cs.set_can_convert(req.is_some() && range_ok && target_ok && range_given && !ses.files.is_empty());
 
     let multi = ses.selected.as_ref().and_then(|id| ses.targets.iter().find(|t| t.id == id)).is_some_and(|t| t.multi_output);
     cs.set_output_hint(s(match &settings.output_dir {
@@ -1464,6 +1496,17 @@ pub fn job_running(app: &Rc<App>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn target_sizes() {
+        assert_eq!(parse_target("", "MB"), Ok(None));
+        assert_eq!(parse_target(" 2 ", "MB"), Ok(Some(2_000_000)));
+        assert_eq!(parse_target("1,5", "MB"), Ok(Some(1_500_000)));
+        assert_eq!(parse_target("200", "KB"), Ok(Some(200_000)));
+        for bad in ["0", "-1", "x", "2 MB", "inf", "nan"] {
+            assert_eq!(parse_target(bad, "MB"), Err(()), "{bad:?}");
+        }
+    }
 
     #[test]
     fn page_ranges() {

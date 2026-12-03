@@ -701,6 +701,86 @@ async fn compress_and_resize_images() {
     assert_eq!(conversion::conflicts(&req), vec![dir.path().join("photo-resized.jpg")]);
 }
 
+fn to_size(bytes: u64) -> ConvertOptions {
+    ConvertOptions { target_size: Some(bytes), ..Default::default() }
+}
+
+#[tokio::test]
+async fn compress_images_to_a_target_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let jpg = dir.path().join("photo.jpg");
+    let mut f = std::fs::File::create(&jpg).unwrap();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut f, 97).encode_image(&photo(1600, 1200)).unwrap();
+    drop(f);
+    let png = dir.path().join("shot.png");
+    photo(800, 600).save(&png).unwrap();
+    let webp = dir.path().join("pic.webp");
+    let res = run(vec![png.clone()], "webp", dir.path(), ConvertOptions { quality: Some(100), ..Default::default() }).await;
+    std::fs::rename(&res[0].outputs[0], &webp).unwrap();
+
+    for input in [&jpg, &png, &webp] {
+        let before = std::fs::metadata(input).unwrap().len();
+        // a modest cut, and one only fewer pixels can reach
+        for target in [before / 2, before / 30] {
+            let res = run(vec![input.clone()], "compress", dir.path(), to_size(target)).await;
+            assert!(res[0].error.is_none(), "{input:?} to {target}: {:?}", res[0].error);
+            let size = std::fs::metadata(&res[0].outputs[0]).unwrap().len();
+            assert!(size <= target, "{input:?}: {size} > {target}");
+            image::open(&res[0].outputs[0]).unwrap();
+        }
+        for impossible in [10, before * 2] {
+            let res = run(vec![input.clone()], "compress", dir.path(), to_size(impossible)).await;
+            assert_eq!(res[0].error.as_ref().unwrap().code, "not_smaller", "{input:?} to {impossible}");
+            assert!(res[0].outputs.is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn compress_pdf_to_a_target_size() {
+    if !have(&[Tool::Ghostscript, Tool::Poppler]) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let big = dir.path().join("scan.png");
+    photo(2400, 3200).save(&big).unwrap();
+    let res = run(vec![big], "pdf", dir.path(), Default::default()).await;
+    let pdf = res[0].outputs[0].clone();
+    let target = std::fs::metadata(&pdf).unwrap().len() / 4;
+    let res = run(vec![pdf.clone()], "compress", dir.path(), to_size(target)).await;
+    assert!(res[0].error.is_none(), "{:?}", res[0].error);
+    assert!(std::fs::metadata(&res[0].outputs[0]).unwrap().len() <= target);
+    assert_eq!(pdf_pages(&res[0].outputs[0]), 1);
+    let res = run(vec![pdf], "compress", dir.path(), to_size(100)).await;
+    assert_eq!(res[0].error.as_ref().unwrap().code, "not_smaller");
+}
+
+#[tokio::test]
+async fn compress_video_to_a_target_size() {
+    if !have(&[Tool::Ffmpeg]) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("clip.mp4");
+    let st = tool_cmd("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30", "-f", "lavfi", "-i", "sine", "-t", "3"])
+        .args(["-c:v", "libx264", "-crf", "12", "-c:a", "aac", "-b:a", "256k"])
+        .arg(&src)
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let target = std::fs::metadata(&src).unwrap().len() / 3;
+    let res = run(vec![src.clone()], "compress", dir.path(), to_size(target)).await;
+    assert!(res[0].error.is_none(), "{:?}", res[0].error);
+    let size = std::fs::metadata(&res[0].outputs[0]).unwrap().len();
+    // fits, without throwing away more than needed
+    assert!(size <= target && size > target / 2, "{size} for {target}");
+    let (_, v, a) = probe_streams(&res[0].outputs[0]).unwrap();
+    assert!(v && a);
+    let res = run(vec![src], "compress", dir.path(), to_size(1000)).await;
+    assert_eq!(res[0].error.as_ref().unwrap().code, "not_smaller");
+}
+
 #[tokio::test]
 async fn compress_pdf_with_ghostscript() {
     if !have(&[Tool::Ghostscript, Tool::Poppler]) {

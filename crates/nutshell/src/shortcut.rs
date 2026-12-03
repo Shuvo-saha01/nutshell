@@ -22,6 +22,8 @@ pub struct State {
     pub recording: bool,
     pub record_error: Option<String>,
     pub partial: String,
+    /// Super as the windowing system reports it; see `set_super_held`.
+    super_held: bool,
 }
 
 impl State {
@@ -35,6 +37,7 @@ impl State {
             recording: false,
             record_error: None,
             partial: String::new(),
+            super_held: false,
         }
     }
 }
@@ -186,8 +189,17 @@ pub fn cancel_recording(app: &Rc<App>) {
     let _ = register(app, &accel);
 }
 
+/// Track Super from the window's modifier state. GNOME keeps the Super key
+/// press for itself (it may be opening Activities), so an app only learns that
+/// Super is held from the modifier state sent with the next key. Slint derives
+/// `modifiers.meta` from key presses alone and misses it.
+pub fn set_super_held(app: &Rc<App>, held: bool) {
+    app.shortcut.borrow_mut().super_held = held;
+}
+
 /// Handle a key press while recording. Returns true when recording finished.
 pub fn record_key(app: &Rc<App>, text: &str, ctrl: bool, alt: bool, shift: bool, meta: bool) -> bool {
+    let meta = meta || app.shortcut.borrow().super_held;
     let mods = |key: &str| {
         let mut parts = vec![];
         if meta {

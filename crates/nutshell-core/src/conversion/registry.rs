@@ -211,6 +211,8 @@ pub enum RouteOption {
     Sheet,
     /// How hard to compress: light / balanced / strong.
     Level,
+    /// A size to compress down to, instead of a level.
+    TargetSize,
     /// New image size: a percentage or a longest side in pixels.
     Scale,
     /// Largest video resolution (short side).
@@ -585,13 +587,13 @@ fn build() -> Vec<Route> {
     }
 
     // ---- Operations that keep the format
-    use RouteOption::{Angle, Level, Scale, VideoSize};
+    use RouteOption::{Angle, Level, Scale, TargetSize, VideoSize};
     for from in ["jpg", "webp", "png"] {
         let note = match from {
             "png" => "Light and Balanced keep every pixel; Strong reduces the image to 256 colours. The result is kept only if it is smaller.",
             _ => "The image is saved again at a lower quality. The result is kept only if it is smaller.",
         };
-        r.push(op(from, Op::Compress, ImageCompress).opts(&[Level]).lossy().note(note));
+        r.push(op(from, Op::Compress, ImageCompress).opts(&[Level, TargetSize]).lossy().note(note));
     }
     for from in ["png", "jpg", "webp", "bmp", "tiff"] {
         let mut rt = op(from, Op::Resize, ImageResize).opts(&[Scale]).note("Images are only made smaller, never larger.");
@@ -600,7 +602,7 @@ fn build() -> Vec<Route> {
         }
         r.push(rt);
     }
-    r.push(op("pdf", Op::Compress, PdfCompress).opts(&[Level]).lossy().note(
+    r.push(op("pdf", Op::Compress, PdfCompress).opts(&[Level, TargetSize]).lossy().note(
         "Pictures in the PDF are scaled down and recompressed; text and drawings stay sharp. The result is kept only if it is smaller.",
     ));
     r.push(op("pdf", Op::Merge, PdfMerge).note("The PDFs are combined in order of their file names."));
@@ -609,7 +611,7 @@ fn build() -> Vec<Route> {
     r.push(op("pdf", Op::Extract, PdfExtract).opts(&[PageRange]).note("The chosen pages are saved together as a new PDF."));
     r.push(op("pdf", Op::Rotate, PdfRotate).opts(&[Angle, PageRange]));
     for &from in VIDEO {
-        r.push(op(from, Op::Compress, MediaCompress).opts(&[VideoSize, Level]).lossy().note(
+        r.push(op(from, Op::Compress, MediaCompress).opts(&[VideoSize, Level, TargetSize]).lossy().note(
             "The video is encoded again at a lower bit rate, and scaled down if you choose a smaller size.",
         ));
     }

@@ -119,6 +119,10 @@ export global ConvertState {
     in-out property <string> scale: "50%";
     in property <bool> show-video-size;
     in-out property <string> video-size: "720";
+    in property <bool> show-target;
+    in-out property <string> target-size;
+    in-out property <string> target-unit: "MB";
+    in property <bool> target-invalid;
     in property <bool> show-angle;
     in-out property <string> angle: "90";
     in property <string> note;
@@ -317,7 +321,28 @@ component Options inherits VerticalLayout {
             value <=> ConvertState.video-size;
         }
     }
-    if ConvertState.show-level: OptionRow {
+    if ConvertState.show-target: OptionRow {
+        label: "Max size";
+        Field {
+            width: 90px;
+            h: 28px;
+            text <=> ConvertState.target-size;
+            placeholder: "Any";
+            invalid: ConvertState.target-invalid;
+            label: "Largest size of the compressed file";
+            edited => { ConvertState.options-changed(); }
+            accepted => { root.submit(); }
+        }
+        Segmented {
+            small: true;
+            values: ["KB", "MB"];
+            labels: ["KB", "MB"];
+            value <=> ConvertState.target-unit;
+            changed => { ConvertState.options-changed(); }
+        }
+    }
+    // A target size picks the strength itself.
+    if ConvertState.show-level && !(ConvertState.show-target && ConvertState.target-size != ""): OptionRow {
         label: "Strength";
         Segmented {
             small: true;

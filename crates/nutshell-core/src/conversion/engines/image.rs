@@ -14,6 +14,7 @@ use std::path::Path;
 
 use image::codecs::{bmp::BmpEncoder, gif::GifEncoder, ico::IcoEncoder, jpeg::JpegEncoder, png::PngEncoder, tiff::TiffEncoder};
 use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageReader, Limits, Rgba, RgbaImage};
+use tokio_util::sync::CancellationToken;
 
 use crate::conversion::{ConvertError, ConvertOptions, Ctx, Level, Produced};
 
@@ -259,6 +260,15 @@ pub async fn compress(ctx: &Ctx, input: &Path, format: &str, opts: &ConvertOptio
     let out = ctx.work.join(format!("out.{format}"));
     let (out2, fmt) = (out.clone(), format.to_string());
     let level = opts.level();
+    if let Some(target) = opts.target_size {
+        crate::conversion::check_above_target(&input, target)?;
+        ctx.report(None, "Finding the best quality for that size");
+        let cancel = ctx.cancel.clone();
+        tokio::task::spawn_blocking(move || compress_to_size(&decode(&input)?, &fmt, target, &out2, &cancel))
+            .await
+            .map_err(|e| ConvertError::engine("The image converter crashed.", e.to_string()))??;
+        return Ok(Produced::single(out));
+    }
     tokio::task::spawn_blocking(move || -> Result<(), ConvertError> {
         let d = decode(&input)?;
         match fmt.as_str() {
@@ -277,6 +287,70 @@ pub async fn compress(ctx: &Ctx, input: &Path, format: &str, opts: &ConvertOptio
     .await
     .map_err(|e| ConvertError::engine("The image converter crashed.", e.to_string()))??;
     Ok(Produced::single(out))
+}
+
+/// Below this JPG/WebP quality, fewer pixels look better than more artefacts.
+const MIN_QUALITY: u8 = 35;
+/// Images aren't shrunk below this many pixels on their shorter side.
+const MIN_SIDE: f64 = 16.0;
+
+/// Write `d` as `fmt` in at most `target` bytes, keeping as much as possible:
+/// first the highest quality that fits at full size, and only if none does,
+/// fewer pixels. One encoding is held at a time.
+fn compress_to_size(d: &Decoded, fmt: &str, target: u64, out: &Path, cancel: &CancellationToken) -> Result<(), ConvertError> {
+    let (w, h) = (d.image.width(), d.image.height());
+    let mut factor = 1.0f64;
+    loop {
+        let shrunk;
+        let img = if factor < 1.0 {
+            let side = |v: u32| ((v as f64 * factor).round() as u32).max(1);
+            shrunk = d.image.resize_exact(side(w), side(h), image::imageops::FilterType::Lanczos3);
+            &shrunk
+        } else {
+            &d.image
+        };
+        let written = |r: Result<(), ConvertError>| -> Result<u64, ConvertError> {
+            r?;
+            if cancel.is_cancelled() {
+                return Err(ConvertError::Cancelled);
+            }
+            Ok(std::fs::metadata(out)?.len())
+        };
+        let smallest = if fmt == "png" {
+            if factor == 1.0 && written(encode(&lossless_reduce(img), d.icc.as_deref(), "png", 100, out))? <= target {
+                return Ok(());
+            }
+            let size = written(write_palette_png(&img.to_rgba8(), out))?;
+            if size <= target {
+                return Ok(());
+            }
+            size
+        } else {
+            let at = |q: u8| written(encode(img, d.icc.as_deref(), fmt, q, out));
+            let size = at(MIN_QUALITY)?;
+            if size <= target {
+                // highest quality that still fits
+                let (mut lo, mut hi) = (MIN_QUALITY, 95);
+                while lo < hi {
+                    let mid = (lo + hi).div_ceil(2);
+                    if at(mid)? <= target {
+                        lo = mid;
+                    } else {
+                        hi = mid - 1;
+                    }
+                }
+                at(lo)?;
+                return Ok(());
+            }
+            size
+        };
+        if w.min(h) as f64 * factor <= MIN_SIDE {
+            return Err(crate::conversion::target_unreachable(target, smallest));
+        }
+        // size grows roughly with the pixel count
+        factor *= (target as f64 / smallest as f64).sqrt().clamp(0.3, 0.92);
+        factor = factor.max(MIN_SIDE / w.min(h) as f64);
+    }
 }
 
 /// PNG: Light re-encodes with the best compression; Balanced also drops

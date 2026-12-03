@@ -36,6 +36,11 @@
   </keywords>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.3.1" date="2026-12-03">
+      <description>
+        <p>Compress images, PDFs and videos down to a size you choose; buttons, switches and sliders respond to the first click; shortcuts with the Super key can be recorded on GNOME.</p>
+      </description>
+    </release>
     <release version="2.3.0" date="2026-12-03">
       <description>
         <p>HEIC and AVIF photos; compress images, PDFs and videos; resize images; merge, split, extract and rotate PDF pages; faster batches; diagnostic info for bug reports; right-click menus in Dolphin, Nemo and Thunar; and a new logo.</p>

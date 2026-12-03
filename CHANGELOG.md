@@ -4,6 +4,28 @@ All notable changes to Nutshell are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.3.1] - 2026-12-03
+
+### Added
+- **Compress to a target size.** Type the largest size you want in _Max size_
+  (KB or MB, 1 MB = 1,000,000 bytes), or choose _Target size…_ in the ring.
+  Images keep the highest quality that fits and lose pixels only if they have
+  to; PDF pictures are stepped down in resolution; videos are encoded in two
+  passes to a matching bit rate. If a file can't get that small, Nutshell says
+  how small it got and keeps nothing.
+
+### Fixed
+- **Buttons, switches and sliders needed two clicks.** The first click only
+  moved keyboard focus to the control; it now activates it. The Tab key still
+  moves focus between controls.
+- **The Super key couldn't be recorded on GNOME** ([#2](https://github.com/raunaksahahere/nutshell/issues/2)). Shortcuts such as
+  Super+K or Super+Shift+K are now recognised. A combination the desktop
+  already uses still goes to the desktop, and Super on its own keeps opening
+  Activities.
+- **Recording a new shortcut** now listens as soon as you click _Record New
+  Shortcut_ or the shortcut box, _Cancel_ cancels instead of starting over,
+  and leaving the page ends the recording.
+
 ## [2.3.0] - 2026-12-03
 
 ### Added

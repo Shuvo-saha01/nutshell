@@ -271,9 +271,14 @@ fn main() {
         cs.set_selected_title(s("Compress MP4"));
         cs.set_show_video_size(true);
         cs.set_show_level(true);
+        cs.set_show_target(true);
         cs.set_note(s("The video is encoded again at a lower bit rate, and scaled down if you choose a smaller size."));
         cs.set_convert_label(s("Compress"));
         shot("popup-options-compress", bg);
+        cs.set_target_size(s("2.5"));
+        shot("popup-options-target", bg);
+        cs.set_target_size(s(""));
+        cs.set_show_target(false);
         cs.set_show_video_size(false);
         cs.set_show_level(false);
         cs.set_selected_title(s("Rotate PDF"));

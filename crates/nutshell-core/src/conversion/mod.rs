@@ -48,6 +48,8 @@ pub struct ConvertOptions {
     pub sheet: Option<String>,
     /// Compression strength: "light" | "balanced" | "strong".
     pub level: Option<String>,
+    /// Compress to at most this many bytes, per file; overrides `level`.
+    pub target_size: Option<u64>,
     /// New image size: "25%" | "50%" | "75%", or the longest side in pixels.
     pub scale: Option<String>,
     /// Largest video size (short side in pixels), or "original".
@@ -78,6 +80,38 @@ impl ConvertOptions {
     pub fn dpi(&self) -> u32 {
         self.dpi.unwrap_or(150).clamp(36, 1200)
     }
+}
+
+/// A size in the decimal units used for target sizes (1 MB = 1,000,000
+/// bytes), so "at most 2 MB" holds however the size is later displayed.
+pub fn decimal_size(bytes: u64) -> String {
+    match bytes {
+        0..1_000 => format!("{bytes} B"),
+        1_000..1_000_000 => format!("{:.0} KB", bytes as f64 / 1e3),
+        _ => format!("{:.2} MB", bytes as f64 / 1e6),
+    }
+}
+
+/// Fail early when the file is already within the requested size.
+pub(crate) fn check_above_target(input: &Path, target: u64) -> Result<(), ConvertError> {
+    let len = std::fs::metadata(input)?.len();
+    if len <= target {
+        return Err(ConvertError::NotSmaller(format!(
+            "This file is {}, already within {}.",
+            decimal_size(len),
+            decimal_size(target)
+        )));
+    }
+    Ok(())
+}
+
+/// The target can't be met; `smallest` is the best that was reached.
+pub(crate) fn target_unreachable(target: u64, smallest: u64) -> ConvertError {
+    ConvertError::NotSmaller(format!(
+        "Couldn't get this file down to {}. The smallest Nutshell reached is about {}.",
+        decimal_size(target),
+        decimal_size(smallest)
+    ))
 }
 
 #[derive(Debug, Clone, Serialize)]

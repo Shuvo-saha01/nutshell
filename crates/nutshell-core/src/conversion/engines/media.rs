@@ -183,6 +183,9 @@ pub async fn compress(ctx: &Ctx, input: &Path, container: &str, opts: &ConvertOp
     ctx.report(None, "Analysing video");
     let total = duration(ctx, input).await?;
     let max_side = opts.video_size.as_deref().and_then(|v| v.parse::<u32>().ok()).filter(|&v| v >= 144);
+    if let Some(target) = opts.target_size {
+        return compress_to_size(ctx, input, container, target, max_side, total).await;
+    }
     let args = compress_args(container, opts.level(), max_side).into_iter().map(OsString::from).collect();
     let produced = encode(ctx, input, container, args, total, "Compressing video".into()).await?;
     let (before, after) = (std::fs::metadata(input)?.len(), std::fs::metadata(&produced[0].path)?.len());
@@ -192,6 +195,109 @@ pub async fn compress(ctx: &Ctx, input: &Path, container: &str, opts: &ConvertOp
         ));
     }
     Ok(produced)
+}
+
+/// Lowest video bit rate (kbit/s) still worth producing.
+const MIN_VIDEO_KBPS: f64 = 40.0;
+
+/// (video, audio) bit rates in kbit/s that fill `target` bytes over `secs`
+/// seconds, or `Err(smallest reachable size)`.
+pub fn target_bitrates(target: u64, secs: f64, audio: bool) -> Result<(u32, u32), u64> {
+    // leave room for the container
+    let total = target as f64 * 8.0 / 1000.0 / secs * 0.95;
+    let sound: u32 = match total {
+        _ if !audio => 0,
+        t if t >= 1500.0 => 128,
+        t if t >= 600.0 => 96,
+        t if t >= 250.0 => 64,
+        _ => 32,
+    };
+    let video = total - sound as f64;
+    if video < MIN_VIDEO_KBPS {
+        return Err(((MIN_VIDEO_KBPS + if audio { 32.0 } else { 0.0 }) / 0.95 * secs * 1000.0 / 8.0).ceil() as u64);
+    }
+    Ok((video as u32, sound))
+}
+
+/// Encoder arguments for a target bit rate (without the pass number).
+fn bitrate_args(container: &str, video: u32, audio: u32, max_side: Option<u32>) -> Vec<String> {
+    let s = |v: &str| v.to_string();
+    let mut a = vec![s("-vf"), size_filter(max_side)];
+    match container {
+        "webm" => {
+            a.extend(["-c:v", "libvpx-vp9", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4"].map(s));
+            a.extend(["-pix_fmt", "yuv420p", "-c:a", "libopus"].map(s));
+        }
+        "avi" => a.extend(["-c:v", "mpeg4", "-c:a", "libmp3lame"].map(s)),
+        _ => {
+            a.extend(["-c:v", "libx264", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "aac"].map(s));
+            if container != "mkv" {
+                a.extend(["-movflags", "+faststart"].map(s));
+            }
+        }
+    }
+    a.extend([s("-b:v"), format!("{video}k")]);
+    if audio > 0 {
+        a.extend([s("-b:a"), format!("{audio}k")]);
+    }
+    a
+}
+
+/// Two-pass encode aimed at `target` bytes; retried once lower if the encoder
+/// overshoots.
+async fn compress_to_size(
+    ctx: &Ctx,
+    input: &Path,
+    container: &str,
+    target: u64,
+    max_side: Option<u32>,
+    total: Option<f64>,
+) -> Result<Vec<Produced>, ConvertError> {
+    crate::conversion::check_above_target(input, target)?;
+    let secs = total
+        .filter(|s| *s > 0.0)
+        .ok_or_else(|| ConvertError::InvalidInput("This video's length is unknown, so a target size can't be worked out.".into()))?;
+    let audio = has_audio(ctx, input).await;
+    let (mut video, sound) =
+        target_bitrates(target, secs, audio).map_err(|smallest| crate::conversion::target_unreachable(target, smallest))?;
+    let log = ctx.work.join("pass");
+    let mut size = 0;
+    for _ in 0..2 {
+        let codec = bitrate_args(container, video, sound, max_side);
+        ctx.report(None, "Compressing video: first pass");
+        first_pass(ctx, input, &codec, &log).await?;
+        let mut args: Vec<OsString> = codec.into_iter().map(OsString::from).collect();
+        args.extend(["-pass".into(), "2".into(), "-passlogfile".into(), log.as_os_str().to_owned()]);
+        let produced = encode(ctx, input, container, args, total, "Compressing video".into()).await?;
+        size = std::fs::metadata(&produced[0].path)?.len();
+        if size <= target {
+            return Ok(produced);
+        }
+        std::fs::remove_file(&produced[0].path)?;
+        video = (video as f64 * target as f64 / size as f64 * 0.92) as u32;
+        if (video as f64) < MIN_VIDEO_KBPS {
+            break;
+        }
+    }
+    Err(crate::conversion::target_unreachable(target, size))
+}
+
+/// Analyse the video for the second pass; produces only the log file.
+async fn first_pass(ctx: &Ctx, input: &Path, codec: &[String], log: &Path) -> Result<(), ConvertError> {
+    let mut args: Vec<OsString> = ["-hide_banner", "-nostdin", "-nostats", "-loglevel", "error", "-y", "-i"].map(OsString::from).to_vec();
+    args.push(input.as_os_str().to_owned());
+    args.extend(codec.iter().map(OsString::from));
+    args.extend(["-pass", "1", "-passlogfile"].map(OsString::from));
+    args.push(log.as_os_str().to_owned());
+    args.extend(["-an", "-f", "null", "-"].map(OsString::from));
+    let res = process::run(Spec::new("ffmpeg").args(args).timeout(Duration::from_secs(6 * 3600)), &ctx.cancel, |_| {}).await?;
+    if !res.status.success() {
+        return Err(ConvertError::engine(
+            "FFmpeg couldn't convert this file. It may be damaged or use an unsupported codec.",
+            process::tail(&res.stderr),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -212,6 +318,15 @@ mod tests {
         let w = compress_args("webm", Level::Strong, None);
         assert!(w.contains(&"libvpx-vp9".to_string()) && w.contains(&"43".to_string()));
         assert!(!compress_args("mkv", Level::Light, None).contains(&"+faststart".to_string()));
+    }
+
+    #[test]
+    fn target_bit_rates_fill_the_size() {
+        // 10 MB over 60 s ≈ 1266 kbit/s in all
+        assert_eq!(target_bitrates(10_000_000, 60.0, true), Ok((1170, 96)));
+        assert_eq!(target_bitrates(10_000_000, 60.0, false), Ok((1266, 0)));
+        let smallest = target_bitrates(100_000, 600.0, true).unwrap_err();
+        assert!(target_bitrates(smallest, 600.0, true).is_ok());
     }
 
     #[test]
