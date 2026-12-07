@@ -1,0 +1,53 @@
+# Maintainer: Shuvo Saha <your-email-here>
+pkgname=nutshell
+pkgver=2.3.1
+pkgrel=1
+pkgdesc="Right-click file converter for the Linux desktop"
+arch=('x86_64')
+options=('!lto')
+url="https://github.com/raunaksahahere/nutshell"
+license=('Apache-2.0')
+depends=('glibc' 'fontconfig' 'glib2'
+         'libnautilus-extension' 'python-gobject' 'gtk4')
+makedepends=('cargo' 'clang' 'cmake' 'pkgconf')
+optdepends=('libreoffice-fresh: used for converting files'
+            'ffmpeg: used for converting files'
+            'ghostscript: used for converting files'
+            'libheif: used for converting files')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('546575c8d2f0478aaf1df8d706dd8ec63a0a293e3b8590613584743d804ed5b8')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p nutshell
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 target/release/nutshell "$pkgdir/usr/bin/nutshell"
+  install -Dm644 NOTICE "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
+  install -Dm644 packaging/linux/nutshell.1 "$pkgdir/usr/share/man/man1/nutshell.1"
+  install -Dm644 integrations/linux/nutshell.desktop "$pkgdir/usr/share/applications/io.github.raunaksahahere.Nutshell.desktop"
+  install -Dm644 "integrations/linux/io.github.raunaksahahere.Nutshell.metainfo.xml" "$pkgdir/usr/share/metainfo/io.github.raunaksahahere.Nutshell.metainfo.xml"
+  install -Dm644 integrations/linux/nautilus/nutshell.py "$pkgdir/usr/share/nautilus-python/extensions/nutshell.py"
+  install -Dm644 integrations/linux/dolphin/nutshell-convert.desktop "$pkgdir/usr/share/kio/servicemenus/nutshell-convert.desktop"
+  install -Dm644 integrations/linux/dolphin/nutshell-convert.desktop "$pkgdir/usr/share/kservices5/ServiceMenus/nutshell-convert.desktop"
+  install -Dm644 integrations/linux/nemo/nutshell-convert.nemo_action "$pkgdir/usr/share/nemo/actions/nutshell-convert.nemo_action"
+  install -Dm644 assets/icons/16x16.png        "$pkgdir/usr/share/icons/hicolor/16x16/apps/io.github.raunaksahahere.Nutshell.png"
+  install -Dm644 assets/icons/24x24.png        "$pkgdir/usr/share/icons/hicolor/24x24/apps/io.github.raunaksahahere.Nutshell.png"
+  install -Dm644 assets/icons/32x32.png        "$pkgdir/usr/share/icons/hicolor/32x32/apps/io.github.raunaksahahere.Nutshell.png"
+  install -Dm644 assets/icons/48x48.png        "$pkgdir/usr/share/icons/hicolor/48x48/apps/io.github.raunaksahahere.Nutshell.png"
+  install -Dm644 assets/icons/64x64.png        "$pkgdir/usr/share/icons/hicolor/64x64/apps/io.github.raunaksahahere.Nutshell.png"
+  install -Dm644 assets/icons/128x128.png      "$pkgdir/usr/share/icons/hicolor/128x128/apps/io.github.raunaksahahere.Nutshell.png"
+  install -Dm644 assets/icons/128x128@2x.png   "$pkgdir/usr/share/icons/hicolor/256x256/apps/io.github.raunaksahahere.Nutshell.png"
+  install -Dm644 assets/icons/icon.png         "$pkgdir/usr/share/icons/hicolor/512x512/apps/io.github.raunaksahahere.Nutshell.png"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/nutshell/README.md"
+}
